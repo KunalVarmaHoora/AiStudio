@@ -176,7 +176,7 @@ export default function App() {
     <div className="min-h-screen bg-[#f4f6fa] text-[#18243a]">
       <aside className="bg-[#14233b] p-[24px] text-white min-[901px]:fixed min-[901px]:inset-y-0 min-[901px]:left-0 min-[901px]:h-screen min-[901px]:w-[210px]">
         <h2 className="m-0 mb-[35px] text-[26px] font-bold leading-tight">
-          hoora<span className="text-[#65d6b9]">.</span>
+          hoora
         </h2>
         <small className="block text-[11px] tracking-wide text-[#94a3b8]">OPERATIONS / AUDIT</small>
         <nav aria-label="Cancellation views" className="mt-2">
