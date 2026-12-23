@@ -37,7 +37,6 @@ export default function App() {
   const [rows] = useState<string[][]>(initial.rows);
   const [audit, setAudit] = useState<Record<string, AuditEntry>>(initial.audit);
   const [cols, setCols] = useState<CustomColumn[]>(initial.cols);
-  const [origin] = useState<string>(initial.origin);
   const [view, setView] = useState<AuditView>('Partner');
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_FILTERS);
   const [saveWarning, setSaveWarning] = useState(false);
@@ -47,9 +46,9 @@ export default function App() {
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
 
   useEffect(() => {
-    const ok = saveState({ rows, audit, cols, origin });
+    const ok = saveState({ rows, audit, cols, origin: initial.origin });
     setSaveWarning(!ok);
-  }, [rows, audit, cols, origin]);
+  }, [rows, audit, cols, initial.origin]);
 
   const getAuditEntry = useCallback(
     (row: string[]): AuditEntry => audit[row[0]] ?? {},
@@ -205,9 +204,6 @@ export default function App() {
           <div>
             <small className="text-[12px] text-[#64748b]">Operations / Bookings</small>
             <h1 className="m-0 text-[27px] font-bold leading-tight">Booking cancellation audit</h1>
-            <p className="mt-1 mb-0 text-[#64748b]">
-              {origin} · {rows.length} unique booking IDs · UTC dates
-            </p>
           </div>
           <div className="flex items-center gap-[6px]">
             <button
