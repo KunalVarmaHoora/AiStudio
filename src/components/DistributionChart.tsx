@@ -23,14 +23,14 @@ export function DistributionChart({
   const maxValue = Math.max(1, ...counts.values());
 
   return (
-    <section className="rounded-xl border border-slate-200/90 bg-white p-5">
-      <div className="flex items-center justify-between gap-2">
-        <h3 className="text-sm font-semibold text-[#18243a]">{title}</h3>
+    <section className="rounded-[12px] border border-[#e1e6ee] bg-white p-[18px]">
+      <div className="mb-[14px] flex items-center justify-between gap-2">
+        <h3 className="m-0 text-[15px] font-semibold text-[#18243a]">{title}</h3>
         {activeValue && onSelect && (
           <button
             type="button"
             onClick={() => onSelect('')}
-            className="whitespace-nowrap text-xs font-medium text-[#16675b] hover:underline"
+            className="whitespace-nowrap text-[12px] text-[#16675b] hover:underline"
           >
             Clear
           </button>
@@ -38,9 +38,9 @@ export function DistributionChart({
       </div>
 
       {entries.length === 0 ? (
-        <p className="mt-4 text-sm text-slate-400">No records match the current filters.</p>
+        <p className="text-[12px] text-[#64748b]">No records</p>
       ) : (
-        <div className="mt-4 space-y-3">
+        <div>
           {entries.map(([label, count]) => {
             const pct = (100 * count) / maxValue;
             const isSelected = Boolean(activeValue && activeValue === label);
@@ -51,31 +51,27 @@ export function DistributionChart({
                 type="button"
                 disabled={!interactive}
                 onClick={() => interactive && onSelect?.(isSelected ? '' : label)}
-                className={`group block w-full rounded-md text-left transition-colors ${
-                  interactive ? 'cursor-pointer hover:bg-slate-50' : 'cursor-default'
-                } ${isSelected ? 'bg-[#edf7f5] px-2 py-1.5 -mx-2' : ''}`}
+                className={`block w-full border-0 bg-transparent p-0 text-left ${
+                  interactive ? 'cursor-pointer' : 'cursor-default'
+                }`}
               >
-                <div className="flex items-baseline justify-between gap-3 text-xs">
+                <div className="flex justify-between gap-2 text-[12px]">
                   <span
                     className={`truncate ${
-                      isSelected
-                        ? 'font-semibold text-[#115249]'
-                        : 'text-slate-600 group-hover:text-[#18243a]'
+                      isSelected ? 'font-semibold text-[#16675b]' : 'text-[#18243a]'
                     }`}
                     title={label}
                   >
                     {label}
                   </span>
-                  <span className="shrink-0 font-mono font-semibold text-[#18243a] tabular-nums">
-                    {count}
-                  </span>
+                  <b className="shrink-0 tabular-nums">{count}</b>
                 </div>
-                <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                  <div
-                    className={`h-full rounded-full transition-opacity ${
-                      isSelected ? 'bg-[#115249]' : 'bg-[#238b7b]'
+                <div className="mt-[5px] mb-[13px] h-[7px] w-full overflow-hidden rounded-[6px] bg-[#e8edf3]">
+                  <i
+                    className={`block h-full rounded-[6px] ${
+                      isSelected ? 'bg-[#16675b]' : 'bg-[#238b7b]'
                     }`}
-                    style={{ width: `${Math.max(pct, 4)}%` }}
+                    style={{ width: `${pct}%` }}
                   />
                 </div>
               </button>
