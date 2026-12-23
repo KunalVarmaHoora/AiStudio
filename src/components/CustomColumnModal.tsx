@@ -82,12 +82,12 @@ export function CustomColumnModal({ open, onClose, onAdd }: CustomColumnModalPro
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. Verified reason"
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-[#18243a] focus:border-[#16675b] focus:outline-none"
+              className="ant-control w-full px-3 text-sm"
             />
           </div>
 
           <div>
-            <label htmlFor="custom-col-opts" className="mb-1.5 block text-xs font-medium text-slate-600">
+            <label htmlFor="custom-col-opts" className="mb-1.5 block text-xs font-medium text-black/[0.65]">
               Dropdown options
             </label>
             <input
@@ -96,7 +96,7 @@ export function CustomColumnModal({ open, onClose, onAdd }: CustomColumnModalPro
               value={optionsText}
               onChange={(e) => setOptionsText(e.target.value)}
               placeholder="e.g. Approved, Rejected, Escalated, Pending"
-              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-[#18243a] focus:border-[#16675b] focus:outline-none"
+              className="ant-control w-full px-3 text-sm"
             />
             <p className="mt-1.5 text-xs text-slate-400">
               Dropdown selections automatically highlight cells for quick scanning.
@@ -115,7 +115,7 @@ export function CustomColumnModal({ open, onClose, onAdd }: CustomColumnModalPro
           <button
             type="submit"
             disabled={!name.trim()}
-            className="h-9 whitespace-nowrap rounded-lg bg-[#16675b] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#115249] disabled:cursor-not-allowed disabled:opacity-40"
+            className="h-9 whitespace-nowrap rounded-[6px] bg-[#1677ff] px-4 text-sm font-medium text-white transition-colors hover:bg-[#4096ff] disabled:cursor-not-allowed disabled:bg-black/[0.04] disabled:text-black/[0.25]"
           >
             Add column
           </button>

@@ -128,23 +128,21 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
         onClick={() => (open ? setOpen(false) : openPicker())}
         aria-expanded={open}
         aria-haspopup="dialog"
-        className={`flex h-[46px] w-[310px] max-w-full items-center justify-between gap-3 bg-white px-3 text-[15px] font-normal text-[#777] border ${
-          open
-            ? 'rounded-t-[8px] rounded-b-none border-[#409eff]'
-            : 'rounded-[8px] border-[#ddd] hover:border-[#bbb]'
+        className={`ant-control flex w-[270px] max-w-full items-center justify-between gap-2.5 px-3 text-[13px] font-normal ${
+          open ? '!border-[#1677ff] shadow-[0_0_0_2px_rgba(5,145,255,0.12)]' : ''
         }`}
       >
-        <span className={`truncate whitespace-nowrap tabular-nums ${from ? 'text-[#333]' : 'text-[#777]'}`}>
+        <span className={`truncate whitespace-nowrap tabular-nums ${from ? 'text-black/[0.88]' : 'text-black/[0.35]'}`}>
           {from ? `${formatDisplayDate(from)} ~ ${formatDisplayDate(to)}` : 'Select Date Range'}
         </span>
         <svg
-          width="19"
-          height="19"
+          width="15"
+          height="15"
           viewBox="0 0 24 24"
           fill="none"
           stroke="currentColor"
           strokeWidth="1.6"
-          className="shrink-0"
+          className="shrink-0 text-black/[0.35]"
           aria-hidden="true"
         >
           <rect x="3" y="5" width="18" height="16" rx="2" />
@@ -156,16 +154,16 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
         <div
           role="dialog"
           aria-label="Date range picker"
-          className="absolute left-0 top-full z-50 w-[432px] max-w-[calc(100vw-2rem)] border border-[#e2e2e2] bg-white text-[16px] text-[#333] shadow-[0_4px_14px_rgba(0,0,0,0.07)]"
+          className="absolute left-0 top-[calc(100%+4px)] z-50 w-[430px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[8px] border border-[#f0f0f0] bg-white text-[14px] text-black/[0.88] shadow-[0_6px_16px_0_rgba(0,0,0,0.08),0_3px_6px_-4px_rgba(0,0,0,0.12),0_9px_28px_8px_rgba(0,0,0,0.05)]"
         >
           <div className="flex flex-col sm:flex-row sm:items-stretch">
-            <div className="flex flex-row flex-wrap border-b border-[#e6e6e6] py-1.5 sm:w-[112px] sm:shrink-0 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r">
+            <div className="flex flex-row flex-wrap border-b border-[#f0f0f0] py-2 sm:w-[116px] sm:shrink-0 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r">
               {DATE_PRESETS.map((preset) => (
                 <button
                   key={preset.label}
                   type="button"
                   onClick={() => handlePreset(preset.getRange)}
-                  className="whitespace-nowrap bg-white px-2 py-[9px] text-left text-[15px] text-[#2685c7] hover:bg-[#eaf5ff]"
+                  className="whitespace-nowrap px-3 py-2 text-left text-[13px] text-[#1677ff] transition-colors hover:bg-[#e6f4ff]"
                 >
                   {preset.label}
                 </button>
@@ -173,7 +171,7 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
             </div>
 
             <div className="min-w-0 flex-1 bg-white">
-              <div className="flex h-[50px] items-center justify-between border-b border-[#eee]">
+              <div className="flex h-[46px] items-center justify-between border-b border-[#f0f0f0] px-1">
                 <input
                   type="text"
                   value={startText}
@@ -185,11 +183,11 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                     setStartText(val);
                     setDraftStart(parseDisplayDate(val));
                   }}
-                  className={`h-[50px] w-[46%] min-w-0 rounded-none border-0 bg-transparent px-1 text-center text-[14px] text-[#333] outline-none tabular-nums ${
-                    !pickingEnd ? 'border-b-2 border-[#409eff]' : ''
+                  className={`h-[46px] w-[46%] min-w-0 border-0 border-b-2 bg-transparent px-1 text-center text-[13px] text-black/[0.88] outline-none tabular-nums ${
+                    !pickingEnd ? 'border-[#1677ff]' : 'border-transparent'
                   }`}
                 />
-                <span className="text-[#555]">~</span>
+                <span className="text-black/[0.45]">~</span>
                 <input
                   type="text"
                   value={endText}
@@ -201,13 +199,13 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                     setEndText(val);
                     setDraftEnd(parseDisplayDate(val));
                   }}
-                  className={`h-[50px] w-[46%] min-w-0 rounded-none border-0 bg-transparent px-1 text-center text-[14px] text-[#333] outline-none tabular-nums ${
-                    pickingEnd ? 'border-b-2 border-[#409eff]' : ''
+                  className={`h-[46px] w-[46%] min-w-0 border-0 border-b-2 bg-transparent px-1 text-center text-[13px] text-black/[0.88] outline-none tabular-nums ${
+                    pickingEnd ? 'border-[#1677ff]' : 'border-transparent'
                   }`}
                 />
               </div>
 
-              <div className="flex h-[55px] items-center justify-between px-[14px] py-2 text-[14px]">
+              <div className="flex h-[44px] items-center justify-between px-3 text-[14px] font-semibold">
                 <button
                   type="button"
                   aria-label="Previous month"
@@ -216,7 +214,7 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                       (prev) => new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() - 1, 1)),
                     )
                   }
-                  className="border-0 bg-transparent px-2 py-1 text-[20px] text-[#555] hover:bg-[#eef7ff]"
+                  className="rounded-[4px] px-2 py-0.5 text-[18px] font-normal text-black/[0.45] hover:bg-[#f5f5f5] hover:text-black/[0.88]"
                 >
                   ‹
                 </button>
@@ -229,15 +227,15 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                       (prev) => new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 1)),
                     )
                   }
-                  className="border-0 bg-transparent px-2 py-1 text-[20px] text-[#555] hover:bg-[#eef7ff]"
+                  className="rounded-[4px] px-2 py-0.5 text-[18px] font-normal text-black/[0.45] hover:bg-[#f5f5f5] hover:text-black/[0.88]"
                 >
                   ›
                 </button>
               </div>
 
-              <div className="grid grid-cols-7 px-[18px] pb-[15px] text-center">
+              <div className="grid grid-cols-7 px-3 pb-3 text-center">
                 {WEEKDAYS.map((day) => (
-                  <small key={day} className="py-[7px] text-[14px] text-[#888]">
+                  <small key={day} className="py-1.5 text-[12px] text-black/[0.45]">
                     {day}
                   </small>
                 ))}
@@ -250,15 +248,15 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                       key={cell.iso}
                       type="button"
                       onClick={() => handlePickDay(cell.iso)}
-                      className={`h-[40px] border p-0 text-[16px] tabular-nums hover:bg-[#eef7ff] ${
+                      className={`h-[32px] text-[13px] tabular-nums transition-colors ${
                         isEdge
-                          ? 'rounded-[7px] border-transparent bg-[#e4f2fc] text-[#2385cb]'
+                          ? 'rounded-[4px] bg-[#1677ff] text-white'
                           : inRange
-                            ? 'rounded-none border-transparent bg-[#eaf5ff] text-[#333]'
+                            ? 'bg-[#e6f4ff] text-black/[0.88]'
                             : cell.outside
-                              ? 'rounded-[7px] border-transparent bg-white text-[#999]'
-                              : 'rounded-[7px] border-transparent bg-white text-[#333]'
-                      } ${cell.isToday && !isEdge ? '!border-[#409eff]' : ''}`}
+                              ? 'rounded-[4px] text-black/[0.25] hover:bg-[#f5f5f5]'
+                              : 'rounded-[4px] text-black/[0.88] hover:bg-[#f5f5f5]'
+                      } ${cell.isToday && !isEdge ? 'ring-1 ring-inset ring-[#1677ff]' : ''}`}
                     >
                       {cell.day}
                     </button>
@@ -266,11 +264,11 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                 })}
               </div>
 
-              <div className="flex h-[52px] items-center justify-end gap-2 border-t border-[#eee] px-[5px] py-2">
+              <div className="flex items-center justify-end gap-2 border-t border-[#f0f0f0] px-3 py-2.5">
                 <button
                   type="button"
                   onClick={handleClear}
-                  className="rounded-[8px] border-0 bg-transparent px-3 py-2 text-[12px] text-[#888] hover:bg-[#f5f5f5]"
+                  className="rounded-[6px] px-3 py-1 text-[13px] text-black/[0.55] hover:bg-[#f5f5f5] hover:text-black/[0.88]"
                 >
                   Clear
                 </button>
@@ -278,7 +276,7 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
                   type="button"
                   disabled={!canApply}
                   onClick={handleApply}
-                  className="rounded-[8px] border-0 bg-[#409eff] px-3 py-2 text-[16px] text-white disabled:cursor-not-allowed disabled:opacity-[0.32]"
+                  className="rounded-[6px] bg-[#1677ff] px-3.5 py-1 text-[13px] font-medium text-white transition-colors hover:bg-[#4096ff] disabled:cursor-not-allowed disabled:bg-black/[0.04] disabled:text-black/[0.25]"
                 >
                   OK
                 </button>

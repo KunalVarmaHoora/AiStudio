@@ -39,15 +39,13 @@ export default function App() {
   const [cols, setCols] = useState<CustomColumn[]>(initial.cols);
   const [view, setView] = useState<AuditView>('Partner');
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_FILTERS);
-  const [saveWarning, setSaveWarning] = useState(false);
 
   const [customColOpen, setCustomColOpen] = useState(false);
   const [pendingDeleteCol, setPendingDeleteCol] = useState<CustomColumn | null>(null);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
 
   useEffect(() => {
-    const ok = saveState({ rows, audit, cols, origin: initial.origin });
-    setSaveWarning(!ok);
+    saveState({ rows, audit, cols, origin: initial.origin });
   }, [rows, audit, cols, initial.origin]);
 
   const getAuditEntry = useCallback(
@@ -172,218 +170,216 @@ export default function App() {
   );
 
   return (
-    <div className="min-h-screen bg-[#f4f6fa] text-[#18243a]">
-      <aside className="bg-[#14233b] p-[24px] text-white min-[901px]:fixed min-[901px]:inset-y-0 min-[901px]:left-0 min-[901px]:h-screen min-[901px]:w-[210px]">
-        <h2 className="m-0 mb-[35px] text-[26px] font-bold leading-tight">
-          hoora
-        </h2>
-        <small className="block text-[11px] tracking-wide text-[#94a3b8]">OPERATIONS / AUDIT</small>
-        <nav aria-label="Cancellation views" className="mt-2">
-          {VIEWS.map((group) => {
-            const active = group === view;
-            return (
-              <button
-                key={group}
-                type="button"
-                onClick={() => setView(group)}
-                className={`my-[8px] mr-2 inline-block w-auto rounded-[7px] border-0 px-[9px] py-[9px] text-left text-[14px] min-[901px]:mr-0 min-[901px]:block min-[901px]:w-full ${
-                  active
-                    ? 'bg-[#344965] text-white'
-                    : 'bg-transparent text-[#cbd5e1] hover:bg-white/10 hover:text-white'
-                }`}
-              >
-                {group} ({navCounts[group]})
-              </button>
-            );
-          })}
-        </nav>
+    <div className="min-h-screen bg-[#f5f5f5] text-black/[0.88]">
+      <aside className="bg-[#001529] text-white min-[901px]:fixed min-[901px]:inset-y-0 min-[901px]:left-0 min-[901px]:flex min-[901px]:w-[220px] min-[901px]:flex-col">
+        <div className="flex h-[64px] items-center border-b border-white/[0.1] px-6">
+          <h2 className="m-0 text-[22px] font-semibold tracking-tight text-white">Hoora</h2>
+        </div>
+
+        <div className="px-3 py-4">
+          <small className="mb-2 block px-3 text-[11px] font-medium tracking-wider text-white/[0.45]">
+            OPERATIONS / AUDIT
+          </small>
+          <nav aria-label="Cancellation views" className="flex flex-wrap gap-1 min-[901px]:flex-col">
+            {VIEWS.map((group) => {
+              const active = group === view;
+              return (
+                <button
+                  key={group}
+                  type="button"
+                  onClick={() => setView(group)}
+                  className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
+                    active
+                      ? 'bg-[#1677ff] font-medium text-white'
+                      : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <span>{group}</span>
+                  <span className={`text-[12px] tabular-nums ${active ? 'text-white' : 'text-white/[0.45]'}`}>
+                    {navCounts[group]}
+                  </span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
       </aside>
 
-      <main className="p-[15px] min-[901px]:ml-[210px] min-[901px]:p-[28px]">
-        <header className="flex flex-wrap items-center justify-between gap-[10px]">
-          <div>
-            <small className="text-[12px] text-[#64748b]">Operations / Bookings</small>
-            <h1 className="m-0 text-[27px] font-bold leading-tight">Booking cancellation audit</h1>
-          </div>
-          <div className="flex items-center gap-[6px]">
+      <div className="min-[901px]:ml-[220px]">
+        <header className="border-b border-[#f0f0f0] bg-white px-5 py-4 min-[901px]:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <p className="m-0 text-[12px] text-black/[0.45]">
+                Operations <span className="mx-1">/</span> Bookings
+              </p>
+              <h1 className="m-0 mt-1 text-[20px] font-semibold leading-snug text-black/[0.88]">
+                Booking cancellation audit
+              </h1>
+            </div>
             <button
               type="button"
               onClick={handleExport}
-              className="whitespace-nowrap rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a] hover:bg-slate-50"
+              className="ant-control whitespace-nowrap px-4 text-[14px] font-medium shadow-[0_2px_0_rgba(0,0,0,0.02)]"
             >
               Export CSV
             </button>
           </div>
         </header>
 
-        <section className="mt-[16px] flex flex-wrap items-end gap-[10px] rounded-[12px] border border-[#e1e6ee] bg-white p-[18px]">
-          <label className="grid gap-[5px] text-[12px] text-[#64748b]">
-            City
-            <select
-              value={filters.city}
-              onChange={(e) => setFilters((prev) => ({ ...prev, city: e.target.value }))}
-              className="rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a]"
-            >
-              <option value="">All</option>
-              {filterOptions.cities.map((c) => (
-                <option key={c} value={c}>
-                  {c}
-                </option>
-              ))}
-            </select>
-          </label>
+        <main className="space-y-4 p-4 min-[901px]:p-6">
+          <section className="ant-card p-5">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                City
+                <select
+                  value={filters.city}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, city: e.target.value }))}
+                  className="ant-control min-w-[145px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.cities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="grid gap-[5px] text-[12px] text-[#64748b]">
-            Booking type
-            <select
-              value={filters.bookingType}
-              onChange={(e) => setFilters((prev) => ({ ...prev, bookingType: e.target.value }))}
-              className="rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a]"
-            >
-              <option value="">All</option>
-              {filterOptions.bookingTypes.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Booking type
+                <select
+                  value={filters.bookingType}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, bookingType: e.target.value }))}
+                  className="ant-control min-w-[160px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.bookingTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="grid gap-[5px] text-[12px] text-[#64748b]">
-            Medium
-            <select
-              value={filters.medium}
-              onChange={(e) => setFilters((prev) => ({ ...prev, medium: e.target.value }))}
-              className="rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a]"
-            >
-              <option value="">All</option>
-              {filterOptions.mediums.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Medium
+                <select
+                  value={filters.medium}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, medium: e.target.value }))}
+                  className="ant-control min-w-[130px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.mediums.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <label className="grid gap-[5px] text-[12px] text-[#64748b]">
-            Audit status
-            <select
-              value={filters.status}
-              onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
-              className="rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a]"
-            >
-              <option value="">All</option>
-              {filterOptions.statuses.map((s) => (
-                <option key={s} value={s}>
-                  {s}
-                </option>
-              ))}
-            </select>
-          </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Audit status
+                <select
+                  value={filters.status}
+                  onChange={(e) => setFilters((prev) => ({ ...prev, status: e.target.value }))}
+                  className="ant-control min-w-[145px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.statuses.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-          <div className="grid gap-[5px] text-[12px] text-[#64748b]">
-            <span>Date Filter</span>
-            <DateRangePicker
-              from={filters.from}
-              to={filters.to}
-              onApply={(from, to) => setFilters((prev) => ({ ...prev, from, to }))}
-              onClear={() => setFilters((prev) => ({ ...prev, from: '', to: '' }))}
+              <div className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                <span>Date Filter</span>
+                <DateRangePicker
+                  from={filters.from}
+                  to={filters.to}
+                  onApply={(from, to) => setFilters((prev) => ({ ...prev, from, to }))}
+                  onClear={() => setFilters((prev) => ({ ...prev, from: '', to: '' }))}
+                />
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setFilters(EMPTY_FILTERS)}
+                className="ant-control whitespace-nowrap px-4 text-[13px] font-medium shadow-[0_2px_0_rgba(0,0,0,0.02)]"
+              >
+                Reset
+              </button>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+            {kpis.map(([label, value]) => (
+              <div key={label} className="ant-card px-6 py-5">
+                <div className="text-[13px] text-black/[0.45]">{label}</div>
+                <div className="mt-1.5 text-[28px] font-semibold leading-tight text-black/[0.88] tabular-nums">
+                  {value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+            <DistributionChart
+              title="Date-wise cancellations"
+              rows={cancelledRows}
+              getKey={(r) => (r[2] ?? '').slice(0, 10)}
+              activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
+              onSelect={(date) => setFilters((prev) => ({ ...prev, from: date, to: date }))}
+            />
+            <DistributionChart
+              title="City-wise cancellations"
+              rows={cancelledRows}
+              getKey={(r) => r[8] ?? ''}
+              activeValue={filters.city}
+              onSelect={(city) => setFilters((prev) => ({ ...prev, city }))}
+            />
+            <DistributionChart
+              title="Service-wise cancellations"
+              rows={cancelledRows}
+              getKey={(r) => r[10] ?? ''}
+              activeValue={filters.q}
+              onSelect={(q) => setFilters((prev) => ({ ...prev, q }))}
             />
           </div>
 
-          <label className="grid gap-[5px] text-[12px] text-[#64748b]">
-            Search
-            <input
-              type="text"
-              value={filters.q}
-              onChange={(e) => setFilters((prev) => ({ ...prev, q: e.target.value }))}
-              placeholder="Booking ID / service"
-              className="rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a]"
+          <section className="ant-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0f0f0] px-5 py-3.5">
+              <div>
+                <h3 className="m-0 text-[15px] font-semibold text-black/[0.88]">
+                  Booking audit records
+                </h3>
+                <small className="text-[12px] text-black/[0.45] tabular-nums">
+                  {visibleRows.length} matching records
+                </small>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCustomColOpen(true)}
+                className="whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 py-1.5 text-[13px] font-medium text-white shadow-[0_2px_0_rgba(5,145,255,0.1)] transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
+              >
+                + Custom column
+              </button>
+            </div>
+
+            <AuditTable
+              rows={visibleRows}
+              view={view}
+              audit={audit}
+              customCols={cols}
+              onUpdateAudit={handleUpdateAudit}
+              onRequestDeleteColumn={setPendingDeleteCol}
+              onSelectRow={(row) => setSelectedBookingId(row[0])}
+              onResetFilters={() => setFilters(EMPTY_FILTERS)}
             />
-          </label>
-
-          <button
-            type="button"
-            onClick={() => setFilters(EMPTY_FILTERS)}
-            className="whitespace-nowrap rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a] hover:bg-slate-50"
-          >
-            Reset
-          </button>
-        </section>
-
-        <div className="mt-[16px] grid grid-cols-1 gap-[12px] min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
-          {kpis.map(([label, value]) => (
-            <div
-              key={label}
-              className="rounded-[12px] border border-[#e1e6ee] bg-white p-[18px]"
-            >
-              <small className="text-[12px] text-[#64748b]">{label}</small>
-              <b className="my-[8px] block text-[29px] font-bold leading-tight tabular-nums">
-                {value}
-              </b>
-            </div>
-          ))}
-        </div>
-
-        <div className="mt-[16px] grid grid-cols-1 gap-[12px] min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
-          <DistributionChart
-            title="Date-wise cancellations"
-            rows={cancelledRows}
-            getKey={(r) => (r[2] ?? '').slice(0, 10)}
-            activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
-            onSelect={(date) => setFilters((prev) => ({ ...prev, from: date, to: date }))}
-          />
-          <DistributionChart
-            title="City-wise cancellations"
-            rows={cancelledRows}
-            getKey={(r) => r[8] ?? ''}
-            activeValue={filters.city}
-            onSelect={(city) => setFilters((prev) => ({ ...prev, city }))}
-          />
-          <DistributionChart
-            title="Service-wise cancellations"
-            rows={cancelledRows}
-            getKey={(r) => r[10] ?? ''}
-            activeValue={filters.q}
-            onSelect={(q) => setFilters((prev) => ({ ...prev, q }))}
-          />
-        </div>
-
-        <section className="mt-[16px] rounded-[12px] border border-[#e1e6ee] bg-white p-[18px]">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-[10px]">
-            <div>
-              <h3 className="m-0 mb-[4px] text-[15px] font-semibold">Booking audit records</h3>
-              <small className="text-[12px] text-[#64748b] tabular-nums">
-                {visibleRows.length} matching records
-              </small>
-            </div>
-            <button
-              type="button"
-              onClick={() => setCustomColOpen(true)}
-              className="whitespace-nowrap rounded-[7px] border border-[#d8e0ea] bg-white p-[9px] text-[14px] text-[#18243a] hover:bg-slate-50"
-            >
-              + Custom column
-            </button>
-          </div>
-
-          <AuditTable
-            rows={visibleRows}
-            view={view}
-            audit={audit}
-            customCols={cols}
-            onUpdateAudit={handleUpdateAudit}
-            onRequestDeleteColumn={setPendingDeleteCol}
-            onSelectRow={(row) => setSelectedBookingId(row[0])}
-            onResetFilters={() => setFilters(EMPTY_FILTERS)}
-          />
-        </section>
-
-        <p className="mt-4 text-[#64748b]">
-          {saveWarning
-            ? 'Local save failed. Export your data.'
-            : 'Audit edits are stored in this browser. Export a copy for backup.'}
-        </p>
-      </main>
+          </section>
+        </main>
+      </div>
 
       <CustomColumnModal
         open={customColOpen}
