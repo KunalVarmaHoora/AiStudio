@@ -1,0 +1,6 @@
+{
+  "name": "Hoora | Booking Cancellation Audit",
+  "description": "Operations dashboard for auditing Partner, Customer, and Hoora booking cancellations with filters, charts, CSV import/export, and custom audit columns.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
