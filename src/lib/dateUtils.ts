@@ -71,11 +71,3 @@ export const DATE_PRESETS: Array<{ label: string; getRange: () => [string, strin
     },
   },
 ];
-
-export function formatUtcTimestamp(raw: string): string {
-  if (!raw) return '—';
-  if (/^\d{4}-\d{2}-\d{2}T/.test(raw)) {
-    return `${raw.slice(0, 10)} ${raw.slice(11, 19)}`;
-  }
-  return raw;
-}

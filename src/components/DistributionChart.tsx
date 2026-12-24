@@ -1,26 +1,19 @@
+import type { ChartBucket } from '../types/audit';
+
 interface DistributionChartProps {
   title: string;
-  rows: string[][];
-  getKey: (row: string[]) => string;
+  items: ChartBucket[];
   activeValue?: string;
   onSelect?: (value: string) => void;
 }
 
 export function DistributionChart({
   title,
-  rows,
-  getKey,
+  items,
   activeValue,
   onSelect,
 }: DistributionChartProps) {
-  const counts = new Map<string, number>();
-  for (const row of rows) {
-    const key = getKey(row) || 'Unspecified';
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-
-  const entries = [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 5);
-  const maxValue = Math.max(1, ...counts.values());
+  const maxValue = Math.max(1, ...items.map((item) => item.count));
 
   return (
     <section className="ant-card overflow-hidden">
@@ -38,11 +31,11 @@ export function DistributionChart({
       </div>
 
       <div className="px-5 py-4">
-        {entries.length === 0 ? (
+        {items.length === 0 ? (
           <p className="py-4 text-center text-[13px] text-black/[0.45]">No records</p>
         ) : (
           <div className="space-y-3.5">
-            {entries.map(([label, count]) => {
+            {items.map(({ label, count }) => {
               const pct = (100 * count) / maxValue;
               const isSelected = Boolean(activeValue && activeValue === label);
               const interactive = Boolean(onSelect && label !== 'Unspecified');

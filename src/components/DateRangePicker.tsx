@@ -129,7 +129,7 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
         aria-expanded={open}
         aria-haspopup="dialog"
         className={`ant-control flex w-[270px] max-w-full items-center justify-between gap-2.5 px-3 text-[13px] font-normal ${
-          open ? '!border-[#1677ff] shadow-[0_0_0_2px_rgba(5,145,255,0.12)]' : ''
+          open ? 'border-[#1677ff] shadow-[0_0_0_2px_rgba(5,145,255,0.12)]' : ''
         }`}
       >
         <span className={`truncate whitespace-nowrap tabular-nums ${from ? 'text-black/[0.88]' : 'text-black/[0.35]'}`}>
@@ -154,7 +154,7 @@ export function DateRangePicker({ from, to, onApply, onClear }: DateRangePickerP
         <div
           role="dialog"
           aria-label="Date range picker"
-          className="absolute left-0 top-[calc(100%+4px)] z-50 w-[430px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[8px] border border-[#f0f0f0] bg-white text-[14px] text-black/[0.88] shadow-[0_6px_16px_0_rgba(0,0,0,0.08),0_3px_6px_-4px_rgba(0,0,0,0.12),0_9px_28px_8px_rgba(0,0,0,0.05)]"
+          className="absolute left-0 top-[calc(100%+4px)] z-50 w-[430px] max-w-[calc(100vw-2rem)] overflow-hidden rounded-[8px] border border-[#f0f0f0] bg-white text-[14px] text-black/[0.88] shadow-[0_6px_16px_0_rgba(0,0,0,0.08),0_3px_6px_-4px_rgba(0,0,0,0.12),0_9px_28px_8px_rgba(0,0,0,0.05)] max-sm:fixed max-sm:left-4 max-sm:right-4 max-sm:top-1/2 max-sm:w-auto max-sm:-translate-y-1/2"
         >
           <div className="flex flex-col sm:flex-row sm:items-stretch">
             <div className="flex flex-row flex-wrap border-b border-[#f0f0f0] py-2 sm:w-[116px] sm:shrink-0 sm:flex-col sm:flex-nowrap sm:border-b-0 sm:border-r">

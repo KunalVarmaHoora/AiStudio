@@ -27,34 +27,36 @@
   font-variant-numeric: tabular-nums;
 }
 
-.ant-control {
-  height: 36px;
-  border-radius: 6px;
-  border: 1px solid #d9d9d9;
-  background-color: #ffffff;
-  color: rgba(0, 0, 0, 0.88);
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
-}
+@layer components {
+  .ant-control {
+    height: 36px;
+    border-radius: 6px;
+    border: 1px solid #d9d9d9;
+    background-color: #ffffff;
+    color: rgba(0, 0, 0, 0.88);
+    transition: border-color 0.2s ease, box-shadow 0.2s ease, background-color 0.2s ease;
+  }
 
-.ant-control:hover {
-  border-color: #4096ff;
-}
+  .ant-control:hover {
+    border-color: #4096ff;
+  }
 
-.ant-control:focus,
-.ant-control:focus-visible {
-  border-color: #1677ff;
-  box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.12);
-  outline: none;
-}
+  .ant-control:focus,
+  .ant-control:focus-visible {
+    border-color: #1677ff;
+    box-shadow: 0 0 0 2px rgba(5, 145, 255, 0.12);
+    outline: none;
+  }
 
-.ant-card {
-  background-color: #ffffff;
-  border: 1px solid #f0f0f0;
-  border-radius: 8px;
-  box-shadow:
-    0 1px 2px 0 rgba(0, 0, 0, 0.03),
-    0 1px 6px -1px rgba(0, 0, 0, 0.02),
-    0 2px 4px 0 rgba(0, 0, 0, 0.02);
+  .ant-card {
+    background-color: #ffffff;
+    border: 1px solid #f0f0f0;
+    border-radius: 8px;
+    box-shadow:
+      0 1px 2px 0 rgba(0, 0, 0, 0.03),
+      0 1px 6px -1px rgba(0, 0, 0, 0.02),
+      0 2px 4px 0 rgba(0, 0, 0, 0.02);
+  }
 }
 
 .audit-scroll::-webkit-scrollbar {
