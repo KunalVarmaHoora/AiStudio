@@ -9,6 +9,12 @@ export type AppDatabase = DatabaseSync;
 export const INITIAL_METABASE_URL =
   'https://metabase.admin.hoora.in/public/question/0b52057a-4baa-4b42-b874-43d782be09c7.json';
 
+export interface OpenDatabaseOptions {
+  initialMetabaseUrl?: string;
+  syncIntervalMinutes?: number;
+  silent?: boolean;
+}
+
 function hasColumn(db: AppDatabase, tableName: string, columnName: string): boolean {
   const cols = db.prepare(`PRAGMA table_info(${tableName})`).all() as Array<{ name: string }>;
   return cols.some((c) => c.name === columnName);
@@ -20,22 +26,37 @@ function ensureColumn(db: AppDatabase, tableName: string, columnName: string, de
   }
 }
 
-export function openDatabase(dbPath: string): AppDatabase {
-  const dir = path.dirname(dbPath);
+export function openDatabase(dbPath: string, options?: OpenDatabaseOptions): AppDatabase {
+  const resolvedPath = path.resolve(dbPath);
+  const dir = path.dirname(resolvedPath);
+  const existed = fs.existsSync(resolvedPath);
+
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  const db = new DatabaseSync(dbPath);
-  db.exec('PRAGMA journal_mode = WAL;');
-  db.exec('PRAGMA foreign_keys = ON;');
-  db.exec('PRAGMA busy_timeout = 5000;');
+  let db: DatabaseSync;
+  try {
+    db = new DatabaseSync(resolvedPath);
+    db.exec('PRAGMA journal_mode = WAL;');
+    db.exec('PRAGMA foreign_keys = ON;');
+    db.exec('PRAGMA busy_timeout = 5000;');
+    db.prepare(`SELECT 1 FROM sqlite_master LIMIT 1`).get();
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`Failed to open SQLite database at "${resolvedPath}": ${reason}`);
+  }
 
-  migrateSchema(db);
+  migrateSchema(db, options);
+  if (!options?.silent && process.env.NODE_ENV !== 'test') {
+    console.log(
+      `[DB] ${existed ? 'Connected to existing' : 'Initialized new'} SQLite database at: ${resolvedPath}`,
+    );
+  }
   return db;
 }
 
-function migrateSchema(db: AppDatabase): void {
+function migrateSchema(db: AppDatabase, options?: OpenDatabaseOptions): void {
   db.exec(`
     CREATE TABLE IF NOT EXISTS users (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -347,7 +368,7 @@ function migrateSchema(db: AppDatabase): void {
   `);
 
   backfillExistingRecords(db);
-  seedOrMigrateDataSources(db);
+  seedOrMigrateDataSources(db, options);
 
   db.prepare(`
     INSERT OR IGNORE INTO app_meta (key, value)
@@ -492,8 +513,10 @@ function backfillExistingRecords(db: AppDatabase): void {
   }
 }
 
-function seedOrMigrateDataSources(db: AppDatabase): void {
+function seedOrMigrateDataSources(db: AppDatabase, options?: OpenDatabaseOptions): void {
   const now = new Date().toISOString();
+  const initialUrl = options?.initialMetabaseUrl?.trim() || INITIAL_METABASE_URL;
+  const syncInterval = Math.max(1, options?.syncIntervalMinutes ?? 30);
   db.prepare(`INSERT OR IGNORE INTO data_source_config (id, updated_at) VALUES (1, ?)`).run(now);
 
   const countRow = db.prepare(`SELECT COUNT(*) AS cnt FROM data_sources`).get() as { cnt: number };
@@ -523,7 +546,7 @@ function seedOrMigrateDataSources(db: AppDatabase): void {
       String(legacy.column_mapping_json || '{}'),
       Number(legacy.is_enabled ?? 1),
       Number(legacy.is_paused ?? 0),
-      Number(legacy.sync_interval_minutes ?? 30),
+      Number(legacy.sync_interval_minutes ?? syncInterval),
       legacy.last_synced_at ? String(legacy.last_synced_at) : null,
       legacy.last_sync_status === 'success' && legacy.last_synced_at
         ? String(legacy.last_synced_at)
@@ -546,8 +569,8 @@ function seedOrMigrateDataSources(db: AppDatabase): void {
       name, source_type, url, http_method, auth_header_name, encrypted_api_key,
       column_mapping_json, confirmed_mapping_json, is_active, is_enabled, is_paused,
       sync_interval_minutes, last_sync_status, last_sync_message, next_sync_at, created_at, updated_at
-    ) VALUES (?, 'json', ?, 'GET', 'x-api-key', '', '{}', '{}', 1, 1, 0, 30, 'idle', 'Initial Metabase data source ready for sync.', ?, ?, ?)
-  `).run('Hoora Metabase Cancellations', INITIAL_METABASE_URL, now, now, now);
+    ) VALUES (?, 'json', ?, 'GET', 'x-api-key', '', '{}', '{}', 1, 1, 0, ?, 'idle', 'Initial Metabase data source ready for sync.', ?, ?, ?)
+  `).run('Hoora Metabase Cancellations', initialUrl, syncInterval, now, now, now);
 }
 
 export function getCacheVersion(db: AppDatabase): string {

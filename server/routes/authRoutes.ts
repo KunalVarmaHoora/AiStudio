@@ -50,30 +50,94 @@ export function createAuthRouter(db: AppDatabase, config: ServerConfig): Router 
   };
 
   router.get('/status', (_req, res) => {
-    res.json({
-      hasAdmin: hasAdminAccount(db),
-      envAdminConfigured: Boolean(config.adminEmail && config.adminPassword),
-    });
+    try {
+      const envAdminConfigured = Boolean(
+        (config.adminEmail || config.adminUsername) && config.adminPassword,
+      );
+      res.json({
+        hasAdmin: hasAdminAccount(db),
+        envAdminConfigured,
+      });
+    } catch (err) {
+      res.status(503).json({
+        error:
+          err instanceof Error
+            ? `Database unavailable: ${err.message}`
+            : 'Authentication database is currently unavailable.',
+      });
+    }
   });
 
   // One-time bootstrap endpoint locked permanently once an Admin exists or env creds are set
   router.post('/setup-admin', (req, res) => {
-    if (config.adminEmail && config.adminPassword) {
-      res.status(409).json({ error: 'Admin account is already managed via environment variables.' });
-      return;
-    }
-    if (hasAdminAccount(db)) {
-      res.status(409).json({ error: 'Admin account has already been configured.' });
+    try {
+      const envAdminConfigured = Boolean(
+        (config.adminEmail || config.adminUsername) && config.adminPassword,
+      );
+      if (envAdminConfigured) {
+        res.status(409).json({ error: 'Admin account is already managed via environment variables.' });
+        return;
+      }
+      if (hasAdminAccount(db)) {
+        res.status(409).json({ error: 'Admin account has already been configured.' });
+        return;
+      }
+    } catch (err) {
+      res.status(503).json({
+        error: err instanceof Error ? err.message : 'Unable to verify Admin setup state.',
+      });
       return;
     }
 
-    const body = (req.body ?? {}) as { email?: string; name?: string; password?: string };
-    const email = typeof body.email === 'string' ? body.email.trim().toLowerCase() : '';
-    const name = typeof body.name === 'string' ? body.name.trim() : 'Admin';
+    const body = (req.body ?? {}) as {
+      email?: string;
+      identifier?: string;
+      username?: string;
+      name?: string;
+      fullName?: string;
+      password?: string;
+      confirmPassword?: string;
+    };
+
+    const rawName =
+      typeof body.fullName === 'string'
+        ? body.fullName.trim()
+        : typeof body.name === 'string'
+          ? body.name.trim()
+          : '';
+    const rawIdentifier =
+      typeof body.identifier === 'string'
+        ? body.identifier.trim()
+        : typeof body.email === 'string'
+          ? body.email.trim()
+          : typeof body.username === 'string'
+            ? body.username.trim()
+            : '';
     const password = typeof body.password === 'string' ? body.password : '';
+    const confirmPassword =
+      typeof body.confirmPassword === 'string' ? body.confirmPassword : undefined;
+
+    if (!rawName) {
+      res.status(400).json({ error: 'Full name is required.' });
+      return;
+    }
+    if (!rawIdentifier) {
+      res.status(400).json({ error: 'Email or username is required.' });
+      return;
+    }
+    if (confirmPassword !== undefined && password !== confirmPassword) {
+      res.status(400).json({ error: 'Password and confirmation password do not match.' });
+      return;
+    }
 
     try {
-      const user = upsertSingleAdmin(db, email, name || 'Admin', password);
+      const user = upsertSingleAdmin(
+        db,
+        rawIdentifier,
+        rawName,
+        password,
+        typeof body.username === 'string' ? body.username : undefined,
+      );
       const session = createSession(db, user.id, config.sessionTtlHours);
       setSessionCookie(req, res, session.token, config.sessionTtlHours);
       res.status(201).json({ user, token: session.token, expiresAt: session.expiresAt });
@@ -129,7 +193,7 @@ export function createAuthRouter(db: AppDatabase, config: ServerConfig): Router 
 
     if (!userRow || !verifyPassword(password, userRow.password_hash)) {
       recordFailure(rateKey);
-      res.status(401).json({ error: 'Invalid credentials.' });
+      res.status(401).json({ error: 'Invalid credentials. Check your email/username and password.' });
       return;
     }
 

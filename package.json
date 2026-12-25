@@ -10,7 +10,9 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "user:create": "tsx server/scripts/create-user.ts",
+    "user:create": "node server/scripts/create-user.ts",
+    "admin:status": "node server/scripts/admin-recover.ts --check",
+    "admin:recover": "node server/scripts/admin-recover.ts",
     "test:integration": "tsx server/tests/integration.test.ts"
   },
   "dependencies": {
