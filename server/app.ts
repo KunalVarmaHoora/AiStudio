@@ -6,6 +6,7 @@ import type { AppDatabase } from './db.ts';
 import { createAuthRouter } from './routes/authRoutes.ts';
 import { createBookingRouter } from './routes/bookingRoutes.ts';
 import { createDataSourceRouter } from './routes/datasourceRoutes.ts';
+import { createUserRouter } from './routes/userRoutes.ts';
 import { SyncScheduler } from './syncScheduler.ts';
 
 export interface BackendContext {
@@ -27,6 +28,7 @@ export function createBackendApp(db: AppDatabase, config: ServerConfig): Backend
 
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     next();
   });
@@ -36,8 +38,9 @@ export function createBackendApp(db: AppDatabase, config: ServerConfig): Backend
   });
 
   app.use('/api/auth', createAuthRouter(db, config));
+  app.use('/api/users', createUserRouter(db));
   app.use('/api', createBookingRouter(db, cache));
-  app.use('/api/datasource', createDataSourceRouter(db, config, scheduler));
+  app.use('/api/datasource', createDataSourceRouter(db, config, scheduler, cache));
 
   return { app, cache, scheduler };
 }
