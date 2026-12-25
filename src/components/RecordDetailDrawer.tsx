@@ -6,7 +6,7 @@ import {
   formatAmountString,
   formatINR,
 } from '../data/auditData';
-import { api } from '../lib/api';
+import { getBookingHistory, updateBookingClassification } from '../lib/localStore';
 import type {
   AuditHistoryEntry,
   AuditView,
@@ -61,8 +61,7 @@ export function RecordDetailDrawer({
   const loadHistory = useCallback(async (bookingId: string) => {
     setLoadingHistory(true);
     try {
-      const res = await api.getBookingHistory(bookingId);
-      setHistory(res.history);
+      setHistory(getBookingHistory(bookingId));
     } catch {
       setHistory([]);
     } finally {
@@ -159,10 +158,7 @@ export function RecordDetailDrawer({
     setSavingOverride(true);
     setSaveMessage(null);
     try {
-      await api.updateClassification(bookingId, {
-        category: overrideCategory,
-        reason: overrideReason,
-      });
+      updateBookingClassification(bookingId, overrideCategory, overrideReason);
       setSaveMessage({ type: 'ok', text: 'Classification verification saved.' });
       onClassificationUpdated();
       await loadHistory(bookingId);
@@ -372,9 +368,6 @@ export function RecordDetailDrawer({
                 {row.auditUpdatedAt ? (
                   <p className="text-[11px] text-black/[0.45]">
                     Last updated {row.auditUpdatedAtIst || row.auditUpdatedAt}
-                    {row.auditUpdatedByName || row.auditUpdatedBy
-                      ? ` by ${row.auditUpdatedByName || row.auditUpdatedBy}`
-                      : ''}
                   </p>
                 ) : (
                   <span />
@@ -479,7 +472,7 @@ export function RecordDetailDrawer({
                   <div key={h.id} className="rounded-[6px] border border-[#f0f0f0] bg-[#fafafa] px-3 py-2 text-xs">
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-medium text-black/[0.85]">
-                        {h.userName || h.userEmail} · {h.changedField}
+                        {h.changedField}
                       </span>
                       <span className="text-[11px] text-black/[0.45] tabular-nums">{h.createdAtIst}</span>
                     </div>

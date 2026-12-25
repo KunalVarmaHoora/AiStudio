@@ -1,32 +1,8 @@
 export type AuditView = 'Partner' | 'Customer' | 'Hoora';
-export type PageView = 'Dashboard' | AuditView | 'Unmapped' | 'DataSources' | 'UserManagement';
-export type UserRole = 'admin' | 'user';
-export type SourceType = 'csv' | 'json' | 'api';
-export type AuthHeaderName = 'x-api-key' | 'x-metabase-session' | 'authorization';
+export type PageView = 'Dashboard' | AuditView | 'Unmapped';
 export type CustomColumnType = 'text' | 'long_text' | 'number' | 'date' | 'dropdown' | 'boolean';
 export type CustomColumnScope = 'all' | AuditView;
 export type CancellationCategory = AuditView | 'Unmapped';
-
-export interface AuthUser {
-  id: number;
-  email: string;
-  username?: string;
-  name: string;
-  role: UserRole;
-  isActive?: boolean;
-}
-
-export interface UserAccount {
-  id: number;
-  email: string;
-  username: string;
-  name: string;
-  role: UserRole;
-  isActive: boolean;
-  createdAt: string;
-  updatedAt: string;
-  lastLoginAt: string | null;
-}
 
 export interface CustomColumn {
   key: string;
@@ -41,9 +17,6 @@ export interface CustomColumn {
 export interface AuditHistoryEntry {
   id: number;
   bookingId: string;
-  userId: number | null;
-  userName: string;
-  userEmail: string;
   changedField: string;
   previousValue: string;
   newValue: string;
@@ -111,11 +84,8 @@ export interface BookingRecord {
   syncedAt: string;
   syncedAtIst: string;
   auditStatus: string;
-  remarks: string;
   auditRemarks: string;
   customValues: Record<string, string>;
-  auditUpdatedBy: string;
-  auditUpdatedByName: string;
   auditUpdatedAt: string;
   auditUpdatedAtIst: string;
   auditVersion: number;
@@ -153,7 +123,6 @@ export interface BookingsResponse {
   pageSize: number;
   totalPages: number;
   filterOptions: FilterOptions;
-  cacheHit: boolean;
 }
 
 export interface ChartBucket {
@@ -196,60 +165,4 @@ export interface SummaryResponse {
     byCity: ChartBucket[];
     byService: ChartBucket[];
   };
-  cacheHit: boolean;
-}
-
-export interface DetectedFieldInfo {
-  fieldPath: string;
-  normalizedName: string;
-  dataType: 'string' | 'number' | 'boolean' | 'date' | 'json' | 'null';
-  sampleValue: string;
-  nullable: boolean;
-  mappedTo: string;
-  ambiguousCandidates: string[];
-}
-
-export interface DataSourceConfig {
-  id: number;
-  name: string;
-  sourceType: SourceType;
-  url: string;
-  httpMethod: 'GET' | 'POST';
-  authHeaderName: AuthHeaderName;
-  hasApiKey: boolean;
-  columnMapping: Record<string, string>;
-  confirmedMapping: Record<string, string>;
-  mappingFlags: string[];
-  detectedFields: DetectedFieldInfo[];
-  isActive: boolean;
-  isEnabled: boolean;
-  isPaused: boolean;
-  syncIntervalMinutes: number;
-  lastSyncedAt: string | null;
-  lastSuccessfulSyncAt: string | null;
-  lastSyncStatus: string;
-  lastSyncMessage: string;
-  lastSyncInserted: number;
-  lastSyncUpdated: number;
-  lastSyncSkipped: number;
-  lastSyncFlagged: number;
-  nextSyncAt: string | null;
-  createdAt: string;
-  updatedAt: string;
-}
-
-export interface CanonicalField {
-  key: string;
-  label: string;
-  required: boolean;
-  category: 'core' | 'cancellation' | 'party';
-}
-
-export interface SyncFlaggedRecord {
-  id: number;
-  bookingId: string;
-  issueType: string;
-  details: string;
-  resolved: boolean;
-  createdAt: string;
 }

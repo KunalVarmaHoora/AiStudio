@@ -1,27 +1,30 @@
-import { Download } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Download, Trash2, Upload } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { type AuditPatch, AuditTable } from './components/AuditTable';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CustomColumnModal } from './components/CustomColumnModal';
-import { DataSourcesView } from './components/DataSourcesView';
 import { DateRangePicker } from './components/DateRangePicker';
 import { DistributionChart } from './components/DistributionChart';
-import { LoginView } from './components/LoginView';
+import { ImportModal } from './components/ImportModal';
 import { RecordDetailDrawer } from './components/RecordDetailDrawer';
-import { UserManagementView } from './components/UserManagementView';
 import { formatINR, VIEWS } from './data/auditData';
-import { api, setAuthToken, setUnauthorizedHandler, toQueryView } from './lib/api';
+import {
+  clearAllLocalData,
+  deleteCustomColumn,
+  exportCategoryCsv,
+  type ImportResult,
+  loadCustomColumns,
+  queryBookingsAndSummary,
+  saveCustomColumn,
+  updateBookingAudit,
+} from './lib/localStore';
 import type {
   AuditFilters,
-  AuditView,
-  AuthUser,
   BookingRecord,
-  BookingsResponse,
   CustomColumn,
   CustomColumnScope,
   CustomColumnType,
   PageView,
-  SummaryResponse,
 } from './types/audit';
 
 const EMPTY_FILTERS: AuditFilters = {
@@ -39,51 +42,7 @@ const EMPTY_FILTERS: AuditFilters = {
   q: '',
 };
 
-const EMPTY_FILTER_OPTIONS = {
-  cities: [] as string[],
-  services: [] as string[],
-  bookingTypes: [] as string[],
-  mediums: [] as string[],
-  bookingStatuses: [] as string[],
-  cancellationSources: [] as string[],
-  statuses: [] as string[],
-};
-
-const EMPTY_SUMMARY: SummaryResponse = {
-  navCounts: { Dashboard: 0, Partner: 0, Customer: 0, Hoora: 0, Unmapped: 0 },
-  kpis: {
-    totalBookings: 0,
-    cancelledBookings: 0,
-    cancelledValue: 0,
-    auditCompleted: 0,
-    pendingAudit: 0,
-    cancellationShare: null,
-    partnerCount: 0,
-    customerCount: 0,
-    hooraCount: 0,
-    unmappedCount: 0,
-  },
-  reconciliation: {
-    totalUniqueCancelled: 0,
-    partnerCount: 0,
-    customerCount: 0,
-    hooraCount: 0,
-    unmappedCount: 0,
-    sumOfCategories: 0,
-    reconciled: true,
-    overlapCount: 0,
-  },
-  charts: {
-    byDate: [],
-    byCity: [],
-    byService: [],
-  },
-  cacheHit: false,
-};
-
 export default function App() {
-  const [user, setUser] = useState<AuthUser | null>(null);
-  const [checkingSession, setCheckingSession] = useState(true);
   const [pageView, setPageView] = useState<PageView>('Dashboard');
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
@@ -91,131 +50,40 @@ export default function App() {
   const [pageSize, setPageSize] = useState(25);
   const [refreshTick, setRefreshTick] = useState(0);
 
-  const [bookingsRes, setBookingsRes] = useState<BookingsResponse | null>(null);
-  const [summary, setSummary] = useState<SummaryResponse>(EMPTY_SUMMARY);
-  const [cols, setCols] = useState<CustomColumn[]>([]);
-  const [loadingData, setLoadingData] = useState(false);
-  const [savingIds, setSavingIds] = useState<Record<string, boolean>>({});
-  const [exportingCsv, setExportingCsv] = useState(false);
-  const [apiError, setApiError] = useState('');
+  const [cols, setCols] = useState<CustomColumn[]>(() => loadCustomColumns());
+  const [notice, setNotice] = useState('');
+  const [error, setError] = useState('');
 
+  const [importOpen, setImportOpen] = useState(false);
   const [customColOpen, setCustomColOpen] = useState(false);
   const [editingCol, setEditingCol] = useState<CustomColumn | null>(null);
   const [pendingDeleteCol, setPendingDeleteCol] = useState<CustomColumn | null>(null);
+  const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
-  const reqIdRef = useRef(0);
 
-  const isAdmin = user?.role === 'admin';
-  const queryView = toQueryView(pageView);
-  const isAuditPage = pageView !== 'DataSources' && pageView !== 'UserManagement';
-
-  const handleSignOutLocal = useCallback(() => {
-    setAuthToken(null);
-    setUser(null);
-    setPageView('Dashboard');
-    setBookingsRes(null);
-    setSummary(EMPTY_SUMMARY);
-    setCols([]);
-    setSelectedBookingId(null);
-    setFilters(EMPTY_FILTERS);
-    setSearchInput('');
-    setPage(1);
-    setApiError('');
-  }, []);
-
-  useEffect(() => {
-    setUnauthorizedHandler(handleSignOutLocal);
-    return () => setUnauthorizedHandler(null);
-  }, [handleSignOutLocal]);
-
-  // Restore active session via HttpOnly cookie on page reload
-  useEffect(() => {
-    let active = true;
-    api
-      .me()
-      .then((res) => {
-        if (active) setUser(res.user);
-      })
-      .catch(() => {
-        // Not signed in yet
-      })
-      .finally(() => {
-        if (active) setCheckingSession(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
-
-  // Debounce server-side search input
   useEffect(() => {
     const timer = setTimeout(() => {
       setFilters((prev) => (prev.q === searchInput ? prev : { ...prev, q: searchInput }));
       setPage(1);
-    }, 280);
+    }, 200);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Load custom columns whenever signed in
-  useEffect(() => {
-    if (!user) return;
-    let active = true;
-    api
-      .getColumns()
-      .then((res) => {
-        if (active) setCols(res.columns);
-      })
-      .catch((err: unknown) => {
-        if (active) setApiError(err instanceof Error ? err.message : 'Failed to load custom columns.');
-      });
-    return () => {
-      active = false;
-    };
-  }, [user, refreshTick]);
+  const { bookings: bookingsRes, summary } = useMemo(
+    () => queryBookingsAndSummary(pageView, filters, page, pageSize),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pageView, filters, page, pageSize, refreshTick],
+  );
 
-  // Load bookings & summary from backend database
-  useEffect(() => {
-    if (!user || !isAuditPage) return;
-    const reqId = ++reqIdRef.current;
-    setLoadingData(true);
-    setApiError('');
+  const rows = bookingsRes.items;
+  const total = bookingsRes.total;
+  const totalPages = bookingsRes.totalPages;
+  const filterOptions = bookingsRes.filterOptions;
 
-    Promise.all([
-      api.getBookings(queryView, filters, page, pageSize),
-      api.getSummary(queryView, filters),
-    ])
-      .then(([bRes, sRes]) => {
-        if (reqId !== reqIdRef.current) return;
-        setBookingsRes(bRes);
-        setSummary(sRes);
-        if (bRes.page !== page) {
-          setPage(bRes.page);
-        }
-      })
-      .catch((err: unknown) => {
-        if (reqId !== reqIdRef.current) return;
-        setApiError(err instanceof Error ? err.message : 'Failed to load booking records.');
-      })
-      .finally(() => {
-        if (reqId === reqIdRef.current) setLoadingData(false);
-      });
-  }, [user, isAuditPage, queryView, filters, page, pageSize, refreshTick]);
-
-  const handleAuthenticated = (nextUser: AuthUser, token: string) => {
-    setAuthToken(token);
-    setUser(nextUser);
-    setPageView('Dashboard');
-    setPage(1);
-  };
-
-  const handleLogout = async () => {
-    try {
-      await api.logout();
-    } catch {
-      // Clear local session state even if network call fails
-    }
-    handleSignOutLocal();
-  };
+  const selectedRow = useMemo<BookingRecord | null>(
+    () => (selectedBookingId ? rows.find((r) => r.bookingId === selectedBookingId) ?? null : null),
+    [selectedBookingId, rows],
+  );
 
   const updateFilter = (patch: Partial<AuditFilters>) => {
     setFilters((prev) => ({ ...prev, ...patch }));
@@ -228,61 +96,32 @@ export default function App() {
     setPage(1);
   };
 
-  const handleSwitchCategory = (target: 'Dashboard' | AuditView | 'Unmapped') => {
-    if (target === 'Unmapped' && !isAdmin) return;
-    setPageView(target);
-    setPage(1);
-    setSelectedBookingId(null);
+  const handleImported = (res: ImportResult) => {
+    setError('');
+    setNotice(
+      `Imported ${res.inserted} new and updated ${res.updated} existing records` +
+        (res.duplicatesInBatch > 0 ? ` (${res.duplicatesInBatch} duplicates skipped)` : '') +
+        (res.skipped > 0 ? ` · ${res.skipped} rows missing Booking ID skipped` : '') +
+        '.',
+    );
+    setRefreshTick((t) => t + 1);
   };
 
-  const handleUpdateAudit = async (bookingId: string, patch: AuditPatch): Promise<boolean> => {
-    setApiError('');
-    setSavingIds((prev) => ({ ...prev, [bookingId]: true }));
+  const handleUpdateAudit = useCallback(async (bookingId: string, patch: AuditPatch): Promise<boolean> => {
+    setError('');
     try {
-      const updated = await api.updateAudit(bookingId, patch);
-      setBookingsRes((prev) =>
-        prev
-          ? {
-              ...prev,
-              items: prev.items.map((item) =>
-                item.bookingId === bookingId
-                  ? {
-                      ...item,
-                      auditStatus: updated.auditStatus,
-                      remarks: updated.remarks,
-                      auditRemarks: updated.auditRemarks,
-                      customValues: updated.customValues,
-                      auditUpdatedBy: updated.updatedBy,
-                      auditUpdatedByName: updated.updatedByName,
-                      auditUpdatedAt: updated.updatedAt,
-                      auditUpdatedAtIst: updated.updatedAtIst,
-                      auditVersion: updated.auditVersion,
-                    }
-                  : item,
-              ),
-            }
-          : prev,
-      );
-      if (patch.auditStatus !== undefined) {
-        const sRes = await api.getSummary(queryView, filters);
-        setSummary(sRes);
+      const updated = updateBookingAudit(bookingId, patch);
+      if (!updated) {
+        setError('Booking record not found.');
+        return false;
       }
+      setRefreshTick((t) => t + 1);
       return true;
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Failed to save audit update.';
-      setApiError(msg);
-      if (msg.includes('modified by another user')) {
-        setRefreshTick((t) => t + 1);
-      }
+      setError(err instanceof Error ? err.message : 'Unable to save audit update.');
       return false;
-    } finally {
-      setSavingIds((prev) => {
-        const copy = { ...prev };
-        delete copy[bookingId];
-        return copy;
-      });
     }
-  };
+  }, []);
 
   const handleSaveColumn = async (payload: {
     key?: string;
@@ -291,122 +130,52 @@ export default function App() {
     opts: string[];
     scope: CustomColumnScope;
   }) => {
-    setApiError('');
-    if (payload.key) {
-      if (!isAdmin) return;
-      const res = await api.updateColumn(payload.key, {
-        name: payload.name,
-        columnType: payload.columnType,
-        opts: payload.opts,
-        scope: payload.scope,
-      });
-      setCols((prev) => prev.map((c) => (c.key === res.column.key ? res.column : c)));
-    } else {
-      const res = await api.createColumn({
-        name: payload.name,
-        columnType: payload.columnType,
-        opts: payload.opts,
-        scope: payload.scope,
-      });
-      setCols((prev) => [...prev, res.column]);
-    }
+    saveCustomColumn(payload);
+    setCols(loadCustomColumns());
+    setRefreshTick((t) => t + 1);
   };
 
-  const handleConfirmDeleteColumn = async () => {
-    if (!pendingDeleteCol || !isAdmin) return;
-    const colToDelete = pendingDeleteCol;
+  const handleConfirmDeleteColumn = () => {
+    if (!pendingDeleteCol) return;
+    deleteCustomColumn(pendingDeleteCol.key);
+    setCols(loadCustomColumns());
     setPendingDeleteCol(null);
-    setApiError('');
-    try {
-      await api.deleteColumn(colToDelete.key);
-      setCols((prev) => prev.filter((c) => c.key !== colToDelete.key));
-      setRefreshTick((t) => t + 1);
-    } catch (err: unknown) {
-      setApiError(err instanceof Error ? err.message : 'Failed to delete custom column.');
-    }
+    setRefreshTick((t) => t + 1);
   };
 
-  const handleExportCsv = async () => {
-    if (!isAdmin || exportingCsv) return;
-    setExportingCsv(true);
-    setApiError('');
-    try {
-      await api.exportCsv(queryView, filters);
-    } catch (err: unknown) {
-      setApiError(err instanceof Error ? err.message : 'Failed to export CSV.');
-    } finally {
-      setExportingCsv(false);
-    }
+  const handleExportCsv = () => {
+    exportCategoryCsv(pageView, filters, cols);
   };
 
-  const rows = bookingsRes?.items ?? [];
-  const total = bookingsRes?.total ?? 0;
-  const totalPages = Math.max(1, bookingsRes?.totalPages ?? 1);
-  const filterOptions = bookingsRes?.filterOptions ?? EMPTY_FILTER_OPTIONS;
+  const handleConfirmClearAll = () => {
+    clearAllLocalData();
+    setCols([]);
+    setSelectedBookingId(null);
+    setConfirmClearOpen(false);
+    setNotice('Cleared all locally stored bookings, custom columns, and audit history.');
+    setRefreshTick((t) => t + 1);
+  };
 
-  const selectedRow = useMemo<BookingRecord | null>(
-    () => (selectedBookingId ? rows.find((r) => r.bookingId === selectedBookingId) ?? null : null),
-    [selectedBookingId, rows],
-  );
-
-  if (checkingSession) {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[#f5f5f5]">
-        <div className="text-[13px] text-black/[0.45]">Loading Hoora audit workspace…</div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <LoginView onAuthenticated={handleAuthenticated} />;
-  }
-
-  const primaryCards: Array<{
-    key: AuditView;
-    label: string;
-    subtitle: string;
-    count: number;
-  }> = [
-    {
-      key: 'Partner',
-      label: 'Partner',
-      subtitle: 'Partner App cancellations',
-      count: summary.kpis.partnerCount,
-    },
-    {
-      key: 'Customer',
-      label: 'Customer',
-      subtitle: 'Customer App & Website cancellations',
-      count: summary.kpis.customerCount,
-    },
-    {
-      key: 'Hoora',
-      label: 'Hoora',
-      subtitle: 'Admin Panel & Auto Cancel Cron',
-      count: summary.kpis.hooraCount,
-    },
+  const navItems: Array<{ id: PageView; label: string; count: number }> = [
+    { id: 'Dashboard', label: 'Dashboard', count: summary.navCounts.Dashboard },
+    ...VIEWS.map((v) => ({ id: v as PageView, label: v, count: summary.navCounts[v] })),
+    { id: 'Unmapped', label: 'Unmapped', count: summary.navCounts.Unmapped },
   ];
 
-  const startIndex = total === 0 ? 0 : (page - 1) * pageSize + 1;
-  const endIndex = Math.min(total, page * pageSize);
+  const kpis: Array<[string, string | number]> = [
+    ['Bookings in view', summary.kpis.totalBookings],
+    ['Cancelled bookings', summary.kpis.cancelledBookings],
+    ['Cancelled service value', formatINR(summary.kpis.cancelledValue)],
+    ['Audit completed', summary.kpis.auditCompleted],
+    ['Pending audit', summary.kpis.pendingAudit],
+    ['Partner cancellations', summary.kpis.partnerCount],
+    ['Customer cancellations', summary.kpis.customerCount],
+    ['Hoora cancellations', summary.kpis.hooraCount],
+    ['Unmapped cancellations', summary.kpis.unmappedCount],
+  ];
 
-  const pageTitle =
-    pageView === 'DataSources'
-      ? 'Metabase data sources'
-      : pageView === 'UserManagement'
-        ? 'User management'
-        : pageView === 'Unmapped'
-          ? 'Unmapped cancellation verification'
-          : pageView === 'Dashboard'
-            ? 'Booking cancellation audit'
-            : `${pageView} cancellations`;
-
-  const breadcrumbTail =
-    pageView === 'DataSources'
-      ? 'Data Sources'
-      : pageView === 'UserManagement'
-        ? 'User Management'
-        : 'Bookings';
+  const startIndex = total === 0 ? 0 : (bookingsRes.page - 1) * pageSize + 1;
+  const endIndex = Math.min(total, bookingsRes.page * pageSize);
 
   return (
     <div className="min-h-screen bg-[#f5f5f5] text-black/[0.88]">
@@ -420,98 +189,31 @@ export default function App() {
             OPERATIONS / AUDIT
           </small>
           <nav aria-label="Cancellation views" className="flex flex-wrap gap-1 min-[901px]:flex-col">
-            <button
-              type="button"
-              onClick={() => handleSwitchCategory('Dashboard')}
-              className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
-                pageView === 'Dashboard'
-                  ? 'bg-[#1677ff] font-medium text-white'
-                  : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
-              }`}
-            >
-              <span>Dashboard</span>
-              <span
-                className={`text-[12px] tabular-nums ${
-                  pageView === 'Dashboard' ? 'text-white' : 'text-white/[0.45]'
-                }`}
-              >
-                {summary.navCounts.Dashboard}
-              </span>
-            </button>
-
-            {VIEWS.map((group) => {
-              const active = group === pageView;
+            {navItems.map((item) => {
+              const active = item.id === pageView;
               return (
                 <button
-                  key={group}
+                  key={item.id}
                   type="button"
-                  onClick={() => handleSwitchCategory(group)}
+                  onClick={() => {
+                    setPageView(item.id);
+                    setPage(1);
+                    setSelectedBookingId(null);
+                  }}
                   className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
                     active
                       ? 'bg-[#1677ff] font-medium text-white'
                       : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
                   }`}
                 >
-                  <span>{group}</span>
+                  <span>{item.label}</span>
                   <span className={`text-[12px] tabular-nums ${active ? 'text-white' : 'text-white/[0.45]'}`}>
-                    {summary.navCounts[group]}
+                    {item.count}
                   </span>
                 </button>
               );
             })}
           </nav>
-
-          {isAdmin && (
-            <div className="mt-5">
-              <small className="mb-2 block px-3 text-[11px] font-medium tracking-wider text-white/[0.45]">
-                ADMIN
-              </small>
-              <div className="flex flex-wrap gap-1 min-[901px]:flex-col">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageView('DataSources');
-                    setSelectedBookingId(null);
-                  }}
-                  className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
-                    pageView === 'DataSources'
-                      ? 'bg-[#1677ff] font-medium text-white'
-                      : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  <span>Data Sources</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPageView('UserManagement');
-                    setSelectedBookingId(null);
-                  }}
-                  className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
-                    pageView === 'UserManagement'
-                      ? 'bg-[#1677ff] font-medium text-white'
-                      : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
-                  }`}
-                >
-                  <span>User Management</span>
-                </button>
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div className="border-t border-white/[0.1] px-4 py-3.5">
-          <div className="truncate text-[13px] font-medium text-white">{user.name || user.email}</div>
-          <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-white/[0.5]">
-            <span className="truncate">{isAdmin ? 'Admin' : 'Audit User'}</span>
-            <button
-              type="button"
-              onClick={handleLogout}
-              className="shrink-0 whitespace-nowrap text-[12px] font-medium text-white/[0.75] hover:text-white"
-            >
-              Sign out
-            </button>
-          </div>
         </div>
       </aside>
 
@@ -520,325 +222,265 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="m-0 text-[12px] text-black/[0.45]">
-                Operations <span className="mx-1">/</span> {breadcrumbTail}
+                Operations <span className="mx-1">/</span> {pageView}
               </p>
               <h1 className="m-0 mt-1 text-[20px] font-semibold leading-snug text-black/[0.88]">
-                {pageTitle}
+                Booking cancellation audit
               </h1>
             </div>
-            {isAdmin && isAuditPage && (
+
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={exportingCsv}
-                onClick={() => void handleExportCsv()}
-                className="ant-control inline-flex h-9 items-center gap-2 whitespace-nowrap px-4 text-[13px] font-medium disabled:opacity-50"
+                onClick={() => setImportOpen(true)}
+                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 text-[13px] font-medium text-white transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
+              >
+                <Upload className="h-4 w-4" />
+                Upload CSV / JSON
+              </button>
+              <button
+                type="button"
+                disabled={total === 0}
+                onClick={handleExportCsv}
+                className="ant-control inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-4 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Download className="h-4 w-4" />
-                {exportingCsv ? 'Exporting…' : 'Export CSV'}
+                Export CSV
               </button>
-            )}
+              {summary.navCounts.Dashboard > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#ffccc7] bg-white px-3 text-[13px] font-medium text-[#cf1322] transition-colors hover:bg-[#fff2f0]"
+                  title="Clear locally stored data"
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Clear
+                </button>
+              )}
+            </div>
           </div>
         </header>
 
         <main className="space-y-4 p-4 min-[901px]:p-6">
-          {pageView === 'DataSources' && isAdmin ? (
-            <DataSourcesView onDataChanged={() => setRefreshTick((t) => t + 1)} />
-          ) : pageView === 'UserManagement' && isAdmin ? (
-            <UserManagementView />
-          ) : (
-            <>
-              {apiError && (
-                <div
-                  role="alert"
-                  className="rounded-[8px] border border-[#ffccc7] bg-[#fff2f0] px-4 py-3 text-[13px] text-[#cf1322]"
+          {error && (
+            <div
+              role="alert"
+              className="rounded-[8px] border border-[#ffccc7] bg-[#fff2f0] px-4 py-3 text-[13px] text-[#cf1322]"
+            >
+              {error}
+            </div>
+          )}
+
+          {notice && (
+            <div className="flex items-center justify-between gap-2 rounded-[8px] border border-[#b7eb8f] bg-[#f6ffed] px-4 py-3 text-[13px] text-[#237804]">
+              <span>{notice}</span>
+              <button
+                type="button"
+                onClick={() => setNotice('')}
+                className="text-[12px] font-medium underline"
+              >
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          <section className="ant-card p-5">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                City
+                <select
+                  value={filters.city}
+                  onChange={(e) => updateFilter({ city: e.target.value })}
+                  className="ant-control min-w-[135px] px-3 text-[13px] font-normal"
                 >
-                  {apiError}
-                </div>
-              )}
+                  <option value="">All</option>
+                  {filterOptions.cities.map((c) => (
+                    <option key={c} value={c}>
+                      {c}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-              <section className="ant-card p-5">
-                <div className="flex flex-wrap items-end gap-3">
-                  <div className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    <span>Date (Created At IST)</span>
-                    <DateRangePicker
-                      from={filters.from}
-                      to={filters.to}
-                      onApply={(from, to) => updateFilter({ from, to })}
-                      onClear={() => updateFilter({ from: '', to: '' })}
-                    />
-                  </div>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Service
+                <select
+                  value={filters.service}
+                  onChange={(e) => updateFilter({ service: e.target.value })}
+                  className="ant-control min-w-[145px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.services.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    City
-                    <select
-                      value={filters.city}
-                      onChange={(e) => updateFilter({ city: e.target.value })}
-                      className="ant-control min-w-[135px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.cities.map((c) => (
-                        <option key={c} value={c}>
-                          {c}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Booking type
+                <select
+                  value={filters.bookingType}
+                  onChange={(e) => updateFilter({ bookingType: e.target.value })}
+                  className="ant-control min-w-[140px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.bookingTypes.map((t) => (
+                    <option key={t} value={t}>
+                      {t}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Service
-                    <select
-                      value={filters.service}
-                      onChange={(e) => updateFilter({ service: e.target.value })}
-                      className="ant-control max-w-[210px] min-w-[155px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.services.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Medium
+                <select
+                  value={filters.medium}
+                  onChange={(e) => updateFilter({ medium: e.target.value })}
+                  className="ant-control min-w-[120px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.mediums.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Booking status
-                    <select
-                      value={filters.bookingStatus}
-                      onChange={(e) => updateFilter({ bookingStatus: e.target.value })}
-                      className="ant-control min-w-[135px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">Cancelled</option>
-                      {filterOptions.bookingStatuses.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+              <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Audit status
+                <select
+                  value={filters.status}
+                  onChange={(e) => updateFilter({ status: e.target.value })}
+                  className="ant-control min-w-[135px] px-3 text-[13px] font-normal"
+                >
+                  <option value="">All</option>
+                  {filterOptions.statuses.map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+                </select>
+              </label>
 
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Audit status
-                    <select
-                      value={filters.status}
-                      onChange={(e) => updateFilter({ status: e.target.value })}
-                      className="ant-control min-w-[135px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.statuses.map((s) => (
-                        <option key={s} value={s}>
-                          {s}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Cancellation source
-                    <select
-                      value={filters.cancellationSource}
-                      onChange={(e) => updateFilter({ cancellationSource: e.target.value })}
-                      className="ant-control min-w-[150px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.cancellationSources.map((src) => (
-                        <option key={src} value={src}>
-                          {src}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Booking type
-                    <select
-                      value={filters.bookingType}
-                      onChange={(e) => updateFilter({ bookingType: e.target.value })}
-                      className="ant-control min-w-[140px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.bookingTypes.map((t) => (
-                        <option key={t} value={t}>
-                          {t}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Medium
-                    <select
-                      value={filters.medium}
-                      onChange={(e) => updateFilter({ medium: e.target.value })}
-                      className="ant-control min-w-[115px] px-3 text-[13px] font-normal"
-                    >
-                      <option value="">All</option>
-                      {filterOptions.mediums.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-
-                  <div className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    <span>Cancelled At (IST)</span>
-                    <DateRangePicker
-                      from={filters.cancelledFrom}
-                      to={filters.cancelledTo}
-                      onApply={(cancelledFrom, cancelledTo) =>
-                        updateFilter({ cancelledFrom, cancelledTo })
-                      }
-                      onClear={() => updateFilter({ cancelledFrom: '', cancelledTo: '' })}
-                    />
-                  </div>
-
-                  <label className="grid min-w-[190px] flex-1 gap-1.5 text-[12px] font-medium text-black/[0.65]">
-                    Search
-                    <input
-                      type="search"
-                      value={searchInput}
-                      onChange={(e) => setSearchInput(e.target.value)}
-                      placeholder="Booking ID, customer, service, reason…"
-                      className="ant-control w-full px-3 text-[13px] font-normal placeholder:text-black/[0.3]"
-                    />
-                  </label>
-
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="ant-control whitespace-nowrap px-4 text-[13px] font-medium shadow-[0_2px_0_rgba(0,0,0,0.02)]"
-                  >
-                    Reset
-                  </button>
-                </div>
-              </section>
-
-              {/* Three Primary Category KPI Cards */}
-              <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-3">
-                {primaryCards.map((card) => {
-                  const active = pageView === card.key;
-                  return (
-                    <button
-                      key={card.key}
-                      type="button"
-                      onClick={() => handleSwitchCategory(card.key)}
-                      className={`ant-card cursor-pointer px-6 py-5 text-left transition-all ${
-                        active
-                          ? '!border-[#1677ff] ring-1 ring-[#1677ff]'
-                          : 'hover:border-[#91caff]'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[14px] font-semibold text-black/[0.88]">{card.label}</span>
-                        <span className="text-[11px] text-[#1677ff]">
-                          {active ? 'Viewing records' : 'View records →'}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 text-[30px] font-semibold leading-tight text-black/[0.88] tabular-nums">
-                        {card.count}
-                      </div>
-                      <div className="mt-1 text-[12px] text-black/[0.45]">{card.subtitle}</div>
-                    </button>
-                  );
-                })}
-              </div>
-
-              {/* Operational Summary & Reconciliation Strip */}
-              <div className="ant-card flex flex-wrap items-center justify-between gap-4 px-5 py-3.5 text-[13px]">
-                <div className="flex flex-wrap items-center gap-6">
-                  <div>
-                    <span className="text-black/[0.45]">Total unique cancelled: </span>
-                    <strong className="font-semibold text-black/[0.88] tabular-nums">
-                      {summary.reconciliation.totalUniqueCancelled}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-black/[0.45]">Cancelled value ({queryView}): </span>
-                    <strong className="font-semibold text-black/[0.88] tabular-nums">
-                      {formatINR(summary.kpis.cancelledValue)}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-black/[0.45]">Audit completed: </span>
-                    <strong className="font-semibold text-black/[0.88] tabular-nums">
-                      {summary.kpis.auditCompleted}
-                    </strong>
-                  </div>
-                  <div>
-                    <span className="text-black/[0.45]">Pending audit: </span>
-                    <strong className="font-semibold text-black/[0.88] tabular-nums">
-                      {summary.kpis.pendingAudit}
-                    </strong>
-                  </div>
-                </div>
-
-                {isAdmin && summary.kpis.unmappedCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => handleSwitchCategory('Unmapped')}
-                    className={`rounded-[6px] border px-3 py-1 text-[12px] font-medium transition-colors ${
-                      pageView === 'Unmapped'
-                        ? 'border-[#cf1322] bg-[#fff2f0] text-[#cf1322]'
-                        : 'border-[#ffccc7] bg-[#fff2f0] text-[#cf1322] hover:border-[#ff4d4f]'
-                    }`}
-                  >
-                    Unmapped verification needed: {summary.kpis.unmappedCount}
-                  </button>
-                )}
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
-                <DistributionChart
-                  title="Top 5 cancellations by date"
-                  items={summary.charts.byDate}
-                  activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
-                  onSelect={(date) => updateFilter({ from: date, to: date })}
-                />
-                <DistributionChart
-                  title="Top 5 cancellations by city"
-                  items={summary.charts.byCity}
-                  activeValue={filters.city}
-                  onSelect={(city) => updateFilter({ city })}
-                />
-                <DistributionChart
-                  title="Top 5 cancellations by service"
-                  items={summary.charts.byService}
-                  activeValue={filters.service}
-                  onSelect={(service) => updateFilter({ service })}
+              <div className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                <span>Date Filter</span>
+                <DateRangePicker
+                  from={filters.from}
+                  to={filters.to}
+                  onApply={(from, to) => updateFilter({ from, to })}
+                  onClear={() => updateFilter({ from: '', to: '' })}
                 />
               </div>
 
-              <section className="ant-card overflow-hidden">
-                <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0f0f0] px-5 py-3.5">
-                  <div>
-                    <h3 className="m-0 text-[15px] font-semibold text-black/[0.88]">
-                      Booking audit records
-                    </h3>
-                    <small className="text-[12px] text-black/[0.45] tabular-nums">
-                      {total} unique matching records · sorted by Created At (newest first)
-                    </small>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingCol(null);
-                        setCustomColOpen(true);
-                      }}
-                      className="whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 py-1.5 text-[13px] font-medium text-white shadow-[0_2px_0_rgba(5,145,255,0.1)] transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
-                    >
-                      + Custom column
-                    </button>
-                  </div>
-                </div>
+              <label className="grid min-w-[180px] flex-1 gap-1.5 text-[12px] font-medium text-black/[0.65]">
+                Search
+                <input
+                  type="search"
+                  value={searchInput}
+                  onChange={(e) => setSearchInput(e.target.value)}
+                  placeholder="Booking ID, customer, service, reason…"
+                  className="ant-control w-full px-3 text-[13px] font-normal placeholder:text-black/[0.3]"
+                />
+              </label>
 
+              <button
+                type="button"
+                onClick={handleResetFilters}
+                className="ant-control whitespace-nowrap px-4 text-[13px] font-medium shadow-[0_2px_0_rgba(0,0,0,0.02)]"
+              >
+                Reset
+              </button>
+            </div>
+          </section>
+
+          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+            {kpis.map(([label, value]) => (
+              <div key={label} className="ant-card px-6 py-5">
+                <div className="text-[13px] text-black/[0.45]">{label}</div>
+                <div className="mt-1.5 text-[28px] font-semibold leading-tight text-black/[0.88] tabular-nums">
+                  {value}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+            <DistributionChart
+              title="Date-wise cancellations"
+              items={summary.charts.byDate}
+              activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
+              onSelect={(date) => updateFilter({ from: date, to: date })}
+            />
+            <DistributionChart
+              title="City-wise cancellations"
+              items={summary.charts.byCity}
+              activeValue={filters.city}
+              onSelect={(city) => updateFilter({ city })}
+            />
+            <DistributionChart
+              title="Service-wise cancellations"
+              items={summary.charts.byService}
+              activeValue={filters.service}
+              onSelect={(service) => updateFilter({ service })}
+            />
+          </div>
+
+          <section className="ant-card overflow-hidden">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0f0f0] px-5 py-3.5">
+              <div>
+                <h3 className="m-0 text-[15px] font-semibold text-black/[0.88]">
+                  Booking audit records
+                </h3>
+                <small className="text-[12px] text-black/[0.45] tabular-nums">
+                  {total} matching records
+                  {summary.reconciliation.reconciled
+                    ? ' · Category totals reconciled'
+                    : ` · ${summary.reconciliation.overlapCount} overlap`}
+                </small>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingCol(null);
+                  setCustomColOpen(true);
+                }}
+                className="whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 py-1.5 text-[13px] font-medium text-white shadow-[0_2px_0_rgba(5,145,255,0.1)] transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
+              >
+                + Custom column
+              </button>
+            </div>
+
+            {summary.navCounts.Dashboard === 0 ? (
+              <div className="flex flex-col items-center justify-center px-6 py-16 text-center">
+                <Upload className="h-8 w-8 text-[#1677ff]" />
+                <p className="mt-3 text-[15px] font-semibold text-black/[0.88]">
+                  No booking data loaded yet
+                </p>
+                <p className="mt-1 max-w-md text-[13px] text-black/[0.45]">
+                  Upload a Metabase CSV or JSON export to view KPIs, charts, and audit cancellation records directly in your browser.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="mt-4 h-9 rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-5 text-[13px] font-medium text-white hover:border-[#4096ff] hover:bg-[#4096ff]"
+                >
+                  Upload CSV / JSON
+                </button>
+              </div>
+            ) : (
+              <>
                 <AuditTable
                   rows={rows}
-                  view={queryView}
+                  view={pageView}
                   customCols={cols}
-                  isAdmin={isAdmin}
-                  loading={loadingData}
-                  savingIds={savingIds}
+                  isAdmin={true}
+                  loading={false}
+                  savingIds={{}}
                   onUpdateAudit={handleUpdateAudit}
                   onRequestEditColumn={(col) => {
                     setEditingCol(col);
@@ -875,18 +517,18 @@ export default function App() {
 
                     <button
                       type="button"
-                      disabled={page <= 1 || loadingData}
+                      disabled={bookingsRes.page <= 1}
                       onClick={() => setPage((p) => Math.max(1, p - 1))}
                       className="ant-control !h-8 whitespace-nowrap px-3 text-[12px] disabled:cursor-not-allowed disabled:opacity-45"
                     >
                       Previous
                     </button>
                     <span className="min-w-[82px] text-center font-medium text-black/[0.88] tabular-nums">
-                      Page {page} of {totalPages}
+                      Page {bookingsRes.page} of {totalPages}
                     </span>
                     <button
                       type="button"
-                      disabled={page >= totalPages || loadingData}
+                      disabled={bookingsRes.page >= totalPages}
                       onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
                       className="ant-control !h-8 whitespace-nowrap px-3 text-[12px] disabled:cursor-not-allowed disabled:opacity-45"
                     >
@@ -894,11 +536,17 @@ export default function App() {
                     </button>
                   </div>
                 </div>
-              </section>
-            </>
-          )}
+              </>
+            )}
+          </section>
         </main>
       </div>
+
+      <ImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        onImported={handleImported}
+      />
 
       <CustomColumnModal
         open={customColOpen}
@@ -910,26 +558,33 @@ export default function App() {
         onSave={handleSaveColumn}
       />
 
-      {isAdmin && (
-        <ConfirmDialog
-          open={Boolean(pendingDeleteCol)}
-          title="Delete this custom column?"
-          description={
-            pendingDeleteCol
-              ? `Remove "${pendingDeleteCol.name}" and its stored values from the database.`
-              : ''
-          }
-          confirmLabel="Delete column"
-          onConfirm={handleConfirmDeleteColumn}
-          onCancel={() => setPendingDeleteCol(null)}
-        />
-      )}
+      <ConfirmDialog
+        open={Boolean(pendingDeleteCol)}
+        title="Delete this custom column?"
+        description={
+          pendingDeleteCol
+            ? `Remove "${pendingDeleteCol.name}" and its stored values from this browser.`
+            : ''
+        }
+        confirmLabel="Delete column"
+        onConfirm={handleConfirmDeleteColumn}
+        onCancel={() => setPendingDeleteCol(null)}
+      />
+
+      <ConfirmDialog
+        open={confirmClearOpen}
+        title="Clear all stored audit data?"
+        description="This deletes all uploaded bookings, custom columns, audit remarks, and history from this browser. Export a CSV copy first if you want a backup."
+        confirmLabel="Clear all data"
+        onConfirm={handleConfirmClearAll}
+        onCancel={() => setConfirmClearOpen(false)}
+      />
 
       <RecordDetailDrawer
         row={selectedRow}
-        view={queryView}
+        view={pageView}
         customCols={cols}
-        isAdmin={isAdmin}
+        isAdmin={true}
         onClose={() => setSelectedBookingId(null)}
         onUpdateAudit={handleUpdateAudit}
         onClassificationUpdated={() => setRefreshTick((t) => t + 1)}
