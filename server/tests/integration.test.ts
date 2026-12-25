@@ -6,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { createBackendApp } from '../app.ts';
-import { upsertSingleAdmin } from '../auth.ts';
+import { resetSingleAdminPassword, upsertSingleAdmin } from '../auth.ts';
 import type { ServerConfig } from '../config.ts';
 import { openDatabase } from '../db.ts';
 
@@ -322,7 +322,10 @@ async function main() {
     encryptionKey: crypto.randomBytes(32),
     sessionTtlHours: 24,
     allowPrivateMetabaseHost: false,
+    initialMetabaseUrl: 'https://metabase.admin.hoora.in/public/question/0b52057a-4baa-4b42-b874-43d782be09c7.json',
+    syncIntervalMinutes: 30,
     adminEmail: '',
+    adminUsername: '',
     adminPassword: '',
     adminName: 'Admin',
     normalUsersJson: '',
@@ -333,11 +336,49 @@ async function main() {
   const strictBase = `http://127.0.0.1:${(strictServer.address() as AddressInfo).port}`;
 
   try {
+    // Reject mismatched confirmPassword and weak password without digits
+    const mismatchRes = await jsonRequest(strictBase, '/api/auth/setup-admin', {
+      method: 'POST',
+      body: {
+        identifier: 'admin.ops',
+        fullName: 'Ops Admin',
+        password: 'StrongPassword1',
+        confirmPassword: 'DifferentPassword1',
+      },
+    });
+    assert.equal(mismatchRes.status, 400);
+
+    const weakRes = await jsonRequest(strictBase, '/api/auth/setup-admin', {
+      method: 'POST',
+      body: {
+        identifier: 'admin.ops',
+        fullName: 'Ops Admin',
+        password: 'onlyletters',
+        confirmPassword: 'onlyletters',
+      },
+    });
+    assert.equal(weakRes.status, 400);
+
+    // Username-based Initial Admin Setup + HttpOnly cookie session verification
     const setupRes = await jsonRequest(strictBase, '/api/auth/setup-admin', {
       method: 'POST',
-      body: { email: 'admin@hoora.test', name: 'Admin', password: 'StrongPassword!1' },
+      body: {
+        identifier: 'admin.ops',
+        fullName: 'Ops Admin',
+        password: 'StrongPassword!1',
+        confirmPassword: 'StrongPassword!1',
+      },
     });
     assert.equal(setupRes.status, 201);
+    const setCookieHeader = setupRes.headers.get('set-cookie') ?? '';
+    assert.ok(setCookieHeader.includes('hoora_session='));
+    assert.ok(setCookieHeader.includes('HttpOnly'));
+    assert.equal(setCookieHeader.includes('Secure'), false); // Local HTTP must not set Secure
+
+    const cookieOnlyMe = await fetch(`${strictBase}/api/auth/me`, {
+      headers: { Cookie: setCookieHeader.split(';')[0] },
+    });
+    assert.equal(cookieOnlyMe.status, 200);
     const strictToken = String(setupRes.data.token);
 
     const ssrfRes = await jsonRequest(strictBase, '/api/datasource/test', {
@@ -368,7 +409,10 @@ async function main() {
     encryptionKey: crypto.createHash('sha256').update('test-encryption-key-material').digest(),
     sessionTtlHours: 24,
     allowPrivateMetabaseHost: true,
+    initialMetabaseUrl: 'https://metabase.admin.hoora.in/public/question/0b52057a-4baa-4b42-b874-43d782be09c7.json',
+    syncIntervalMinutes: 30,
     adminEmail: '',
+    adminUsername: '',
     adminPassword: '',
     adminName: 'Admin',
     normalUsersJson: '',
@@ -389,7 +433,7 @@ async function main() {
       body: { email: 'admin@hoora.test', name: 'Operations Admin', password: 'AdminPassword!1' },
     });
     assert.equal(adminSetup.status, 201);
-    const adminToken = String(adminSetup.data.token);
+    const initialToken = String(adminSetup.data.token);
 
     assert.equal(
       (
@@ -401,6 +445,14 @@ async function main() {
       409,
     );
     upsertSingleAdmin(db, 'admin@hoora.test', 'Operations Admin', 'AdminPassword!1');
+    // Calling upsertSingleAdmin revokes previous Admin sessions; re-authenticate cleanly
+    assert.equal((await jsonRequest(base, '/api/auth/me', { token: initialToken })).status, 401);
+    const adminLoginRes = await jsonRequest(base, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'admin@hoora.test', password: 'AdminPassword!1' },
+    });
+    assert.equal(adminLoginRes.status, 200);
+    const adminToken = String(adminLoginRes.data.token);
     console.log('PASS: Single Admin setup & database constraint verified');
 
     // Admin User Management: create Audit User, test permissions, edit, reset password, deactivate
@@ -824,11 +876,21 @@ async function main() {
       body: { identifier: 'admin@hoora.test', password: 'AdminPassword!1' },
     });
     assert.equal(reloginAdmin.status, 200);
+    const postRestartToken = String(reloginAdmin.data.token);
     const postRestartBookings = await jsonRequest(base, '/api/bookings?view=Dashboard', {
-      token: String(reloginAdmin.data.token),
+      token: postRestartToken,
     });
     assert.equal(postRestartBookings.data.total, 10);
-    console.log('PASS: Data and audit persistence verified across database/server restart');
+
+    // Admin recovery password reset revokes old token and preserves bookings
+    resetSingleAdminPassword(reopenedDb, 'RecoveredAdmin!9');
+    assert.equal((await jsonRequest(base, '/api/auth/me', { token: postRestartToken })).status, 401);
+    const recoveredLogin = await jsonRequest(base, '/api/auth/login', {
+      method: 'POST',
+      body: { identifier: 'admin@hoora.test', password: 'RecoveredAdmin!9' },
+    });
+    assert.equal(recoveredLogin.status, 200);
+    console.log('PASS: Data, session cookies, Admin recovery, and restart persistence verified');
 
     reopenedDb.close();
     console.log('\nALL ACCEPTANCE INTEGRATION TESTS PASSED');

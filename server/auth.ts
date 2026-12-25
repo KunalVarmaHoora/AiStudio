@@ -14,12 +14,32 @@ export interface AuthUser {
   isActive: boolean;
 }
 
+export interface AdminAccountInfo {
+  id: number;
+  email: string;
+  username: string;
+  name: string;
+  isActive: boolean;
+  createdAt: string;
+  updatedAt: string;
+  lastLoginAt: string | null;
+}
+
 export interface AuthenticatedRequest extends Request {
   user?: AuthUser;
   sessionTokenHash?: string;
 }
 
 export const SESSION_COOKIE_NAME = 'hoora_session';
+
+export function validatePasswordStrength(password: string): void {
+  if (password.length < 8) {
+    throw new Error('Password must be at least 8 characters long.');
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    throw new Error('Password must contain at least one letter and one number.');
+  }
+}
 
 export function hashPassword(password: string): string {
   const salt = crypto.randomBytes(16).toString('hex');
@@ -76,20 +96,83 @@ export function hasAdminAccount(db: AppDatabase): boolean {
   return Boolean(row);
 }
 
-export function upsertSingleAdmin(
-  db: AppDatabase,
-  email: string,
-  name: string,
-  password: string,
-): AuthUser {
-  const normalizedEmail = email.trim().toLowerCase();
-  if (!normalizedEmail || !normalizedEmail.includes('@')) {
-    throw new Error('A valid admin email is required.');
-  }
-  if (password.length < 8) {
-    throw new Error('Password must be at least 8 characters long.');
+export function getAdminAccountInfo(db: AppDatabase): AdminAccountInfo | null {
+  const row = db
+    .prepare(`
+      SELECT id, email, username, name, is_active, created_at, updated_at, last_login_at
+      FROM users
+      WHERE role = 'admin'
+      LIMIT 1
+    `)
+    .get() as
+    | {
+        id: number;
+        email: string;
+        username: string;
+        name: string;
+        is_active: number;
+        created_at: string;
+        updated_at: string;
+        last_login_at: string | null;
+      }
+    | undefined;
+
+  if (!row) return null;
+  return {
+    id: row.id,
+    email: row.email,
+    username: row.username || '',
+    name: row.name,
+    isActive: Boolean(row.is_active),
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+    lastLoginAt: row.last_login_at,
+  };
+}
+
+function parseAdminIdentifier(
+  rawIdentifier: string,
+  explicitUsername?: string,
+): { email: string; username: string } {
+  const trimmed = rawIdentifier.trim().toLowerCase();
+  const cleanExplicitUser = (explicitUsername ?? '').trim().toLowerCase();
+
+  if (trimmed.includes('@')) {
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      throw new Error('Enter a valid Admin email address or username.');
+    }
+    if (cleanExplicitUser && !/^[a-z0-9._-]{3,40}$/.test(cleanExplicitUser)) {
+      throw new Error('Admin username must be 3–40 characters (letters, numbers, ., _, -).');
+    }
+    return { email: trimmed, username: cleanExplicitUser };
   }
 
+  const candidateUsername = trimmed || cleanExplicitUser;
+  if (!/^[a-z0-9._-]{3,40}$/.test(candidateUsername)) {
+    throw new Error(
+      'Enter a valid Admin email address or username (3–40 characters: letters, numbers, ., _, -).',
+    );
+  }
+  return {
+    email: `${candidateUsername}@admin.hoora.local`,
+    username: candidateUsername,
+  };
+}
+
+export function upsertSingleAdmin(
+  db: AppDatabase,
+  emailOrUsername: string,
+  name: string,
+  password: string,
+  explicitUsername?: string,
+): AuthUser {
+  const { email: normalizedEmail, username: normalizedUsername } = parseAdminIdentifier(
+    emailOrUsername,
+    explicitUsername,
+  );
+  validatePasswordStrength(password);
+
+  const cleanName = name.trim() || 'Admin';
   const now = new Date().toISOString();
   const hash = hashPassword(password);
   const existingAdmin = db.prepare(`SELECT id, username FROM users WHERE role = 'admin' LIMIT 1`).get() as
@@ -97,16 +180,18 @@ export function upsertSingleAdmin(
     | undefined;
 
   if (existingAdmin) {
+    const nextUsername = normalizedUsername || existingAdmin.username || '';
     db.prepare(`
       UPDATE users
-      SET email = ?, name = ?, password_hash = ?, is_active = 1, updated_at = ?
+      SET email = ?, username = ?, name = ?, password_hash = ?, is_active = 1, updated_at = ?
       WHERE id = ?
-    `).run(normalizedEmail, name.trim() || 'Admin', hash, now, existingAdmin.id);
+    `).run(normalizedEmail, nextUsername, cleanName, hash, now, existingAdmin.id);
+    revokeUserSessions(db, existingAdmin.id);
     return {
       id: existingAdmin.id,
       email: normalizedEmail,
-      username: existingAdmin.username || '',
-      name: name.trim() || 'Admin',
+      username: nextUsername,
+      name: cleanName,
       role: 'admin',
       isActive: true,
     };
@@ -114,17 +199,36 @@ export function upsertSingleAdmin(
 
   const result = db.prepare(`
     INSERT INTO users (email, username, name, role, password_hash, is_active, created_at, updated_at)
-    VALUES (?, '', ?, 'admin', ?, 1, ?, ?)
-  `).run(normalizedEmail, name.trim() || 'Admin', hash, now, now);
+    VALUES (?, ?, ?, 'admin', ?, 1, ?, ?)
+  `).run(normalizedEmail, normalizedUsername, cleanName, hash, now, now);
 
   return {
     id: Number(result.lastInsertRowid),
     email: normalizedEmail,
-    username: '',
-    name: name.trim() || 'Admin',
+    username: normalizedUsername,
+    name: cleanName,
     role: 'admin',
     isActive: true,
   };
+}
+
+export function resetSingleAdminPassword(db: AppDatabase, newPassword: string): AdminAccountInfo {
+  validatePasswordStrength(newPassword);
+  const existing = getAdminAccountInfo(db);
+  if (!existing) {
+    throw new Error('No Admin account exists in the database yet.');
+  }
+
+  const now = new Date().toISOString();
+  const hash = hashPassword(newPassword);
+  db.prepare(`
+    UPDATE users
+    SET password_hash = ?, is_active = 1, updated_at = ?
+    WHERE id = ? AND role = 'admin'
+  `).run(hash, now, existing.id);
+  revokeUserSessions(db, existing.id);
+
+  return { ...existing, isActive: true, updatedAt: now };
 }
 
 export function upsertNormalUser(
@@ -136,14 +240,12 @@ export function upsertNormalUser(
 ): AuthUser {
   const normalizedEmail = email.trim().toLowerCase();
   const normalizedUsername = (options?.username ?? '').trim().toLowerCase();
-  const effectiveEmail = normalizedEmail || (normalizedUsername ? `${normalizedUsername}@local.hoora` : '');
+  const effectiveEmail = normalizedEmail || (normalizedUsername ? `${normalizedUsername}@users.hoora.local` : '');
 
   if (!effectiveEmail || (!effectiveEmail.includes('@') && !normalizedUsername)) {
     throw new Error('A valid user email or username is required.');
   }
-  if (password.length < 8) {
-    throw new Error('Password must be at least 8 characters long.');
-  }
+  validatePasswordStrength(password);
 
   const isActive = options?.isActive ?? true;
   const now = new Date().toISOString();
@@ -213,10 +315,16 @@ export function upsertNormalUser(
 }
 
 export function bootstrapAccountsFromEnv(db: AppDatabase, config: ServerConfig): void {
-  if (config.adminEmail && config.adminPassword) {
-    if (config.adminPassword.length >= 8) {
-      upsertSingleAdmin(db, config.adminEmail, config.adminName, config.adminPassword);
-    }
+  const adminIdentifier = config.adminEmail || config.adminUsername;
+  if (adminIdentifier && config.adminPassword) {
+    validatePasswordStrength(config.adminPassword);
+    upsertSingleAdmin(
+      db,
+      adminIdentifier,
+      config.adminName,
+      config.adminPassword,
+      config.adminUsername || undefined,
+    );
   }
 
   if (config.normalUsersJson.trim()) {
@@ -250,7 +358,7 @@ export function extractBearerToken(req: Request): string | null {
   const header = req.headers.authorization;
   if (header && header.startsWith('Bearer ')) {
     const token = header.slice('Bearer '.length).trim();
-    if (token) return token;
+    if (token && token !== 'null' && token !== 'undefined') return token;
   }
 
   const cookieHeader = req.headers.cookie;
@@ -262,7 +370,13 @@ export function extractBearerToken(req: Request): string | null {
       const name = part.slice(0, eqIdx).trim();
       if (name === SESSION_COOKIE_NAME) {
         const rawVal = part.slice(eqIdx + 1).trim();
-        if (rawVal) return decodeURIComponent(rawVal);
+        if (rawVal) {
+          try {
+            return decodeURIComponent(rawVal);
+          } catch {
+            return rawVal;
+          }
+        }
       }
     }
   }

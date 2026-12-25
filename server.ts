@@ -8,7 +8,10 @@ import { openDatabase } from './server/db.ts';
 
 async function startServer() {
   const config = loadConfig();
-  const db = openDatabase(config.dbPath);
+  const db = openDatabase(config.dbPath, {
+    initialMetabaseUrl: config.initialMetabaseUrl,
+    syncIntervalMinutes: config.syncIntervalMinutes,
+  });
   const { app, scheduler } = createBackendApp(db, config);
 
   if (config.nodeEnv !== 'production') {

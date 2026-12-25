@@ -287,8 +287,9 @@ export function createDataSourceRouter(
       const mapping = sanitizeMapping(body.columnMapping);
       const encryptedApiKey = eff.providedKey ? encryptSecret(eff.providedKey, config.encryptionKey) : '';
       const makeActive = body.makeActive !== false;
+      const intervalMinutes = Math.max(1, config.syncIntervalMinutes || 30);
       const now = new Date();
-      const nextSyncAt = new Date(now.getTime() + 30 * 60_000).toISOString();
+      const nextSyncAt = new Date(now.getTime() + intervalMinutes * 60_000).toISOString();
 
       db.exec('BEGIN IMMEDIATE;');
       let newId = 0;
@@ -301,7 +302,7 @@ export function createDataSourceRouter(
             name, source_type, url, http_method, auth_header_name, encrypted_api_key,
             column_mapping_json, confirmed_mapping_json, is_active, is_enabled, is_paused,
             sync_interval_minutes, last_sync_status, last_sync_message, next_sync_at, created_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, 30, 'idle', 'Data source added.', ?, ?, ?)
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 0, ?, 'idle', 'Data source added.', ?, ?, ?)
         `).run(
           eff.name,
           eff.sourceType,
@@ -312,6 +313,7 @@ export function createDataSourceRouter(
           JSON.stringify(mapping),
           JSON.stringify(mapping),
           makeActive ? 1 : 0,
+          intervalMinutes,
           nextSyncAt,
           now.toISOString(),
           now.toISOString(),
@@ -389,7 +391,7 @@ export function createDataSourceRouter(
           ? encryptSecret(eff.providedKey, config.encryptionKey)
           : saved.encrypted_api_key;
 
-      const intervalMinutes = 30;
+      const intervalMinutes = Math.max(1, config.syncIntervalMinutes || 30);
       const now = new Date();
       const nextSyncAt = new Date(now.getTime() + intervalMinutes * 60_000).toISOString();
 

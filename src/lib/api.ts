@@ -97,10 +97,22 @@ export const api = {
 
   me: () => apiRequest<{ user: AuthUser }>('/api/auth/me'),
 
-  setupAdmin: (payload: { email: string; name: string; password: string }) =>
+  setupAdmin: (payload: {
+    identifier: string;
+    name: string;
+    password: string;
+    confirmPassword: string;
+  }) =>
     apiRequest<{ user: AuthUser; token: string; expiresAt: string }>('/api/auth/setup-admin', {
       method: 'POST',
-      body: JSON.stringify(payload),
+      body: JSON.stringify({
+        identifier: payload.identifier,
+        email: payload.identifier,
+        name: payload.name,
+        fullName: payload.name,
+        password: payload.password,
+        confirmPassword: payload.confirmPassword,
+      }),
     }),
 
   login: (payload: { identifier: string; password: string }) =>
