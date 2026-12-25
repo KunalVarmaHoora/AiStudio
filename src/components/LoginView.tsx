@@ -9,7 +9,7 @@ interface LoginViewProps {
 export function LoginView({ onAuthenticated }: LoginViewProps) {
   const [checking, setChecking] = useState(true);
   const [setupMode, setSetupMode] = useState(false);
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [name, setName] = useState('');
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
@@ -42,14 +42,14 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
     try {
       if (setupMode) {
         const res = await api.setupAdmin({
-          email: email.trim(),
+          email: identifier.trim(),
           name: name.trim(),
           password,
         });
         onAuthenticated(res.user, res.token);
       } else {
         const res = await api.login({
-          email: email.trim(),
+          identifier: identifier.trim(),
           password,
         });
         onAuthenticated(res.user, res.token);
@@ -132,16 +132,16 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
                   htmlFor="auth-email"
                   className="mb-1.5 block text-[12px] font-medium text-black/[0.65]"
                 >
-                  Email address
+                  {setupMode ? 'Admin email address' : 'Email or username'}
                 </label>
                 <input
                   id="auth-email"
-                  type="email"
+                  type={setupMode ? 'email' : 'text'}
                   required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@company.com"
-                  autoComplete="email"
+                  value={identifier}
+                  onChange={(e) => setIdentifier(e.target.value)}
+                  placeholder={setupMode ? 'name@company.com' : 'name@company.com or username'}
+                  autoComplete="username"
                   className="ant-control h-9 w-full px-3 text-[14px]"
                 />
               </div>
@@ -184,7 +184,7 @@ export function LoginView({ onAuthenticated }: LoginViewProps) {
         </section>
 
         <p className="mt-4 text-center text-[12px] text-black/[0.45]">
-          Booking cancellation audit · Read and write access enforced by role
+          Booking cancellation audit · Role-based access control
         </p>
       </div>
     </div>

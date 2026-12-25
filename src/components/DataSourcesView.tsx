@@ -1,10 +1,14 @@
+import { Plus } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api';
+import { formatIstDateTime } from '../lib/dateUtils';
 import type {
   AuthHeaderName,
   CanonicalField,
   DataSourceConfig,
+  DetectedFieldInfo,
   SourceType,
+  SyncFlaggedRecord,
 } from '../types/audit';
 import { ConfirmDialog } from './ConfirmDialog';
 
@@ -17,6 +21,7 @@ interface TestResult {
   latencyMs: number;
   rowCount: number;
   headers: string[];
+  mappingFlags: string[];
 }
 
 interface PreviewResult {
@@ -27,26 +32,27 @@ interface PreviewResult {
   mappedPreview: Record<string, string>[];
 }
 
-function formatDateTime(value: string | null): string {
-  if (!value) return 'Never';
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString('en-IN', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-  });
-}
-
 export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
   const [loading, setLoading] = useState(true);
   const [config, setConfig] = useState<DataSourceConfig | null>(null);
+  const [allSources, setAllSources] = useState<DataSourceConfig[]>([]);
   const [canonicalFields, setCanonicalFields] = useState<CanonicalField[]>([]);
+  const [registeredFields, setRegisteredFields] = useState<
+    Array<{
+      fieldPath: string;
+      normalizedName: string;
+      dataType: string;
+      sampleValue: string;
+      mappedTo: string;
+      isAmbiguous: boolean;
+    }>
+  >([]);
+  const [flaggedRecords, setFlaggedRecords] = useState<SyncFlaggedRecord[]>([]);
   const [syncRunning, setSyncRunning] = useState(false);
 
-  const [sourceType, setSourceType] = useState<SourceType>('csv');
+  const [isAddingNew, setIsAddingNew] = useState(false);
+  const [name, setName] = useState('');
+  const [sourceType, setSourceType] = useState<SourceType>('json');
   const [url, setUrl] = useState('');
   const [httpMethod, setHttpMethod] = useState<'GET' | 'POST'>('GET');
   const [authHeaderName, setAuthHeaderName] = useState<AuthHeaderName>('x-api-key');
@@ -54,7 +60,8 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
   const [clearApiKey, setClearApiKey] = useState(false);
   const [columnMapping, setColumnMapping] = useState<Record<string, string>>({});
 
-  const [detectedHeaders, setDetectedHeaders] = useState<string[]>([]);
+  const [detectedFields, setDetectedFields] = useState<DetectedFieldInfo[]>([]);
+  const [mappingFlags, setMappingFlags] = useState<string[]>([]);
   const [testResult, setTestResult] = useState<TestResult | null>(null);
   const [preview, setPreview] = useState<PreviewResult | null>(null);
   const [previewMode, setPreviewMode] = useState<'raw' | 'mapped'>('raw');
@@ -66,43 +73,56 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
 
   const applyServerConfig = useCallback((ds: DataSourceConfig) => {
     setConfig(ds);
+    setIsAddingNew(false);
+    setName(ds.name);
     setSourceType(ds.sourceType);
     setUrl(ds.url);
     setHttpMethod(ds.httpMethod);
     setAuthHeaderName(ds.authHeaderName);
     setColumnMapping(ds.columnMapping ?? {});
+    setDetectedFields(ds.detectedFields ?? []);
+    setMappingFlags(ds.mappingFlags ?? []);
     setApiKey('');
     setClearApiKey(false);
   }, []);
 
-  const loadConfig = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const res = await api.getDataSource();
-      applyServerConfig(res.dataSource);
-      setCanonicalFields(res.canonicalFields);
-      setSyncRunning(res.syncRunning);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Failed to load data source configuration.');
-    } finally {
-      setLoading(false);
-    }
-  }, [applyServerConfig]);
+  const loadConfig = useCallback(
+    async (id?: number) => {
+      setLoading(true);
+      setError('');
+      try {
+        const res = await api.getDataSource(id);
+        applyServerConfig(res.dataSource);
+        setAllSources(res.dataSources);
+        setCanonicalFields(res.canonicalFields);
+        setRegisteredFields(res.registeredSourceFields);
+        setFlaggedRecords(res.flaggedRecords);
+        setSyncRunning(res.syncRunning);
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Failed to load data source configuration.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [applyServerConfig],
+  );
 
   useEffect(() => {
     void loadConfig();
   }, [loadConfig]);
 
   const headerOptions = useMemo(() => {
-    const set = new Set<string>(detectedHeaders);
+    const set = new Set<string>(detectedFields.map((f) => f.fieldPath));
+    for (const rf of registeredFields) set.add(rf.fieldPath);
     for (const val of Object.values(columnMapping)) {
       if (val) set.add(val);
     }
     return [...set];
-  }, [detectedHeaders, columnMapping]);
+  }, [detectedFields, registeredFields, columnMapping]);
 
   const connectionPayload = () => ({
+    id: isAddingNew ? undefined : config?.id,
+    name: name.trim() || 'Metabase Source',
     sourceType,
     url: url.trim(),
     httpMethod,
@@ -121,8 +141,10 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         latencyMs: res.latencyMs,
         rowCount: res.rowCount,
         headers: res.headers,
+        mappingFlags: res.mappingFlags,
       });
-      setDetectedHeaders(res.headers);
+      setDetectedFields(res.detectedFields);
+      setMappingFlags(res.mappingFlags);
       setColumnMapping((prev) => {
         const next = { ...prev };
         for (const [key, suggested] of Object.entries(res.suggestedMapping)) {
@@ -133,7 +155,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         return next;
       });
       setNotice(
-        `Connection succeeded (${res.detectedFormat.toUpperCase()}, ${res.rowCount} rows, ${res.latencyMs} ms).`,
+        `Connection succeeded (${res.detectedFormat.toUpperCase()}, ${res.rowCount} rows, ${res.headers.length} fields detected in ${res.latencyMs} ms).`,
       );
     } catch (err: unknown) {
       setTestResult(null);
@@ -152,7 +174,8 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         ...connectionPayload(),
         columnMapping,
       });
-      setDetectedHeaders(res.headers);
+      setDetectedFields(res.detectedFields);
+      setMappingFlags(res.mappingFlags);
       setPreview({
         headers: res.headers,
         totalRows: res.totalRows,
@@ -181,13 +204,25 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     setNotice('');
     setBusyAction('save');
     try {
-      const res = await api.saveDataSource({
-        ...connectionPayload(),
-        clearApiKey,
-        columnMapping,
-      });
-      applyServerConfig(res.dataSource);
-      setNotice('Metabase data source configuration saved. Automatic sync runs every 30 minutes.');
+      if (isAddingNew) {
+        const res = await api.addDataSource({
+          ...connectionPayload(),
+          columnMapping,
+          makeActive: true,
+        });
+        applyServerConfig(res.dataSource);
+        setAllSources(res.dataSources);
+        setNotice('New data source added and activated. Automatic sync runs every 30 minutes.');
+      } else {
+        const res = await api.saveDataSource({
+          ...connectionPayload(),
+          clearApiKey,
+          columnMapping,
+        });
+        applyServerConfig(res.dataSource);
+        setAllSources(res.dataSources);
+        setNotice('Data source configuration and column mappings saved permanently.');
+      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to save configuration.');
     } finally {
@@ -200,11 +235,14 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     setNotice('');
     setBusyAction('sync');
     try {
-      const res = await api.syncNow();
+      const res = await api.syncNow(config?.id);
       applyServerConfig(res.dataSource);
+      setAllSources(res.dataSources);
+      setFlaggedRecords(res.flaggedRecords);
       setNotice(
-        `Sync complete: ${res.result.inserted} inserted, ${res.result.updated} updated, ${res.result.skipped} skipped.`,
+        `Sync complete: ${res.result.inserted} inserted, ${res.result.updated} updated, ${res.result.skipped} skipped, ${res.result.flagged} flagged.`,
       );
+      await loadConfig(res.dataSource.id);
       onDataChanged();
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Synchronization failed.');
@@ -218,8 +256,9 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     setNotice('');
     setBusyAction('pause');
     try {
-      const res = await api.pauseSync();
+      const res = await api.pauseSync(config?.id);
       applyServerConfig(res.dataSource);
+      setAllSources(res.dataSources);
       setNotice('Background synchronization paused.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to pause synchronization.');
@@ -233,8 +272,9 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     setNotice('');
     setBusyAction('resume');
     try {
-      const res = await api.resumeSync();
+      const res = await api.resumeSync(config?.id);
       applyServerConfig(res.dataSource);
+      setAllSources(res.dataSources);
       setNotice('Background synchronization resumed (every 30 minutes).');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to resume synchronization.');
@@ -249,12 +289,12 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     setNotice('');
     setBusyAction('disconnect');
     try {
-      const res = await api.disconnectSync();
+      const res = await api.disconnectSync(config?.id);
       applyServerConfig(res.dataSource);
-      setDetectedHeaders([]);
+      setAllSources(res.dataSources);
       setTestResult(null);
       setPreview(null);
-      setNotice('Data source disconnected. Existing bookings and audit records remain intact.');
+      setNotice('Data source disconnected. Existing bookings and audit records remain preserved.');
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Failed to disconnect data source.');
     } finally {
@@ -262,13 +302,36 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     }
   };
 
+  const handleActivateSource = async (id: number) => {
+    setError('');
+    setNotice('');
+    setBusyAction('activate');
+    try {
+      const res = await api.activateDataSource(id);
+      applyServerConfig(res.dataSource);
+      setAllSources(res.dataSources);
+      setNotice(`Switched active data source to "${res.dataSource.name}".`);
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Failed to switch data source.');
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleResolveFlag = async (flagId: number) => {
+    try {
+      await api.resolveFlaggedRecord(flagId);
+      setFlaggedRecords((prev) => prev.filter((f) => f.id !== flagId));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Unable to resolve flag.');
+    }
+  };
+
   if (loading) {
     return (
-      <div className="space-y-4">
-        <div className="ant-card p-6">
-          <div className="h-5 w-48 animate-pulse rounded bg-[#f0f0f0]" />
-          <div className="mt-4 h-32 w-full animate-pulse rounded bg-[#f5f5f5]" />
-        </div>
+      <div className="ant-card p-6">
+        <div className="h-5 w-48 animate-pulse rounded bg-[#f0f0f0]" />
+        <div className="mt-4 h-32 w-full animate-pulse rounded bg-[#f5f5f5]" />
       </div>
     );
   }
@@ -277,16 +340,28 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
     ? 'Disconnected'
     : config.isPaused
       ? 'Paused'
-      : 'Active';
+      : config.lastSyncStatus === 'error'
+        ? 'Error'
+        : 'Active';
 
   const previewColumns =
     previewMode === 'raw'
       ? preview?.headers ?? []
-      : canonicalFields.map((f) => f.key);
-  const previewRows =
-    previewMode === 'raw'
-      ? preview?.rawPreview ?? []
-      : preview?.mappedPreview ?? [];
+      : ['_derived_category', '_derived_source', ...canonicalFields.map((f) => f.key)];
+  const previewRows = previewMode === 'raw' ? preview?.rawPreview ?? [] : preview?.mappedPreview ?? [];
+
+  const displayFields =
+    detectedFields.length > 0
+      ? detectedFields
+      : registeredFields.map((rf) => ({
+          fieldPath: rf.fieldPath,
+          normalizedName: rf.normalizedName,
+          dataType: rf.dataType as DetectedFieldInfo['dataType'],
+          sampleValue: rf.sampleValue,
+          nullable: false,
+          mappedTo: rf.mappedTo,
+          ambiguousCandidates: rf.isAmbiguous ? [rf.mappedTo] : [],
+        }));
 
   return (
     <div className="space-y-4">
@@ -305,6 +380,47 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         </div>
       )}
 
+      {allSources.length > 0 && (
+        <section className="ant-card flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[12px] font-medium text-black/[0.55]">Configured sources:</span>
+            {allSources.map((src) => (
+              <button
+                key={src.id}
+                type="button"
+                onClick={() => void handleActivateSource(src.id)}
+                className={`h-8 rounded-[6px] border px-3 text-[12px] font-medium transition-colors ${
+                  !isAddingNew && config?.id === src.id
+                    ? 'border-[#1677ff] bg-[#e6f4ff] text-[#0958d9]'
+                    : 'border-[#d9d9d9] bg-white text-black/[0.72] hover:border-[#4096ff]'
+                }`}
+              >
+                {src.name} ({src.sourceType.toUpperCase()})
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setIsAddingNew(true);
+              setName('New Metabase Source');
+              setSourceType('json');
+              setUrl('');
+              setApiKey('');
+              setClearApiKey(false);
+              setColumnMapping({});
+              setDetectedFields([]);
+              setPreview(null);
+              setTestResult(null);
+            }}
+            className="inline-flex h-8 items-center gap-1 rounded-[6px] border border-[#1677ff] bg-white px-3 text-[12px] font-medium text-[#1677ff] hover:bg-[#e6f4ff]"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Add Data Source
+          </button>
+        </section>
+      )}
+
       <section className="ant-card overflow-hidden">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0f0f0] px-5 py-3.5">
           <div>
@@ -312,13 +428,13 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
               Synchronization status
             </h2>
             <small className="text-[12px] text-black/[0.45]">
-              Automatic background sync every {config?.syncIntervalMinutes ?? 30} minutes
+              Automatic backend sync every {config?.syncIntervalMinutes ?? 30} minutes (runs even with browser closed)
             </small>
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={!config?.isEnabled || busyAction !== null || syncRunning}
+              disabled={!config?.url || busyAction !== null || syncRunning}
               onClick={handleSyncNow}
               className="h-8 whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-3.5 text-[13px] font-medium text-white transition-colors hover:border-[#4096ff] hover:bg-[#4096ff] disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -359,22 +475,20 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
 
         <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2 lg:grid-cols-4">
           <div>
-            <div className="text-[12px] text-black/[0.45]">State</div>
-            <div className="mt-1 text-[15px] font-semibold text-black/[0.88]">
-              {syncStateLabel}
-            </div>
+            <div className="text-[12px] text-black/[0.45]">Connection status</div>
+            <div className="mt-1 text-[15px] font-semibold text-black/[0.88]">{syncStateLabel}</div>
           </div>
           <div>
-            <div className="text-[12px] text-black/[0.45]">Last synced</div>
-            <div className="mt-1 text-[14px] font-medium text-black/[0.88]">
-              {formatDateTime(config?.lastSyncedAt ?? null)}
+            <div className="text-[12px] text-black/[0.45]">Last successful sync</div>
+            <div className="mt-1 text-[13px] font-medium text-black/[0.88]">
+              {formatIstDateTime(config?.lastSuccessfulSyncAt ?? null)}
             </div>
           </div>
           <div>
             <div className="text-[12px] text-black/[0.45]">Next scheduled sync</div>
-            <div className="mt-1 text-[14px] font-medium text-black/[0.88]">
+            <div className="mt-1 text-[13px] font-medium text-black/[0.88]">
               {config?.isEnabled && !config.isPaused
-                ? formatDateTime(config.nextSyncAt)
+                ? formatIstDateTime(config.nextSyncAt)
                 : 'Paused / Off'}
             </div>
           </div>
@@ -382,14 +496,20 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
             <div className="text-[12px] text-black/[0.45]">Last run counts</div>
             <div className="mt-1 text-[13px] font-medium text-black/[0.88] tabular-nums">
               +{config?.lastSyncInserted ?? 0} new · {config?.lastSyncUpdated ?? 0} updated ·{' '}
-              {config?.lastSyncSkipped ?? 0} skipped
+              {config?.lastSyncSkipped ?? 0} skipped · {config?.lastSyncFlagged ?? 0} flagged
             </div>
           </div>
         </div>
 
         {config?.lastSyncMessage && (
-          <div className="border-t border-[#f0f0f0] bg-[#fafafa] px-5 py-2.5 text-[12px] text-black/[0.65]">
-            {config.lastSyncStatus ? `${config.lastSyncStatus}: ` : ''}
+          <div
+            className={`border-t border-[#f0f0f0] px-5 py-2.5 text-[12px] ${
+              config.lastSyncStatus === 'error'
+                ? 'bg-[#fff2f0] text-[#cf1322]'
+                : 'bg-[#fafafa] text-black/[0.65]'
+            }`}
+          >
+            {config.lastSyncStatus ? `${config.lastSyncStatus.toUpperCase()}: ` : ''}
             {config.lastSyncMessage}
           </div>
         )}
@@ -398,15 +518,26 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
       <section className="ant-card overflow-hidden">
         <div className="border-b border-[#f0f0f0] px-5 py-3.5">
           <h2 className="m-0 text-[15px] font-semibold text-black/[0.88]">
-            Metabase connection
+            {isAddingNew ? 'Add new data source' : 'Data source connection'}
           </h2>
           <small className="text-[12px] text-black/[0.45]">
-            Supports Metabase CSV export URLs, JSON query exports, and private API endpoints
+            Supports Metabase Public JSON, Public CSV, Private API, and compatible endpoints
           </small>
         </div>
 
         <div className="space-y-4 p-5">
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
+            <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
+              Source name
+              <input
+                type="text"
+                value={name}
+                onChange={(e) => setName(e.target.value)}
+                placeholder="Hoora Metabase Cancellations"
+                className="ant-control h-9 px-3 text-[13px] font-normal"
+              />
+            </label>
+
             <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
               Source type
               <select
@@ -414,8 +545,8 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                 onChange={(e) => setSourceType(e.target.value as SourceType)}
                 className="ant-control h-9 px-3 text-[13px] font-normal"
               >
-                <option value="csv">Metabase CSV URL</option>
                 <option value="json">Metabase JSON URL</option>
+                <option value="csv">Metabase CSV URL</option>
                 <option value="api">Private Metabase API</option>
               </select>
             </label>
@@ -451,12 +582,12 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
           </div>
 
           <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
-            Metabase endpoint URL
+            Endpoint URL
             <input
               type="url"
               value={url}
               onChange={(e) => setUrl(e.target.value)}
-              placeholder="https://metabase.example.com/api/public/card/<uuid>/query/csv"
+              placeholder="https://metabase.admin.hoora.in/public/question/..."
               className="ant-control h-9 w-full px-3 text-[13px] font-normal"
             />
           </label>
@@ -465,7 +596,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
             <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
               <span>
                 API key / session token{' '}
-                {config?.hasApiKey && !clearApiKey && (
+                {!isAddingNew && config?.hasApiKey && !clearApiKey && (
                   <span className="ml-1 font-normal text-[#237804]">(Saved encrypted on server)</span>
                 )}
               </span>
@@ -475,7 +606,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                 disabled={clearApiKey}
                 onChange={(e) => setApiKey(e.target.value)}
                 placeholder={
-                  config?.hasApiKey
+                  !isAddingNew && config?.hasApiKey
                     ? 'Leave blank to keep existing key'
                     : 'Optional for public URLs; required for private API'
                 }
@@ -483,7 +614,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                 className="ant-control h-9 w-full px-3 text-[13px] font-normal disabled:opacity-50"
               />
             </label>
-            {config?.hasApiKey && (
+            {!isAddingNew && config?.hasApiKey && (
               <label className="flex items-center gap-2 text-[12px] text-black/[0.65]">
                 <input
                   type="checkbox"
@@ -510,7 +641,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
               onClick={handlePreview}
               className="ant-control h-9 whitespace-nowrap px-4 text-[13px] font-medium disabled:opacity-50"
             >
-              {busyAction === 'preview' ? 'Loading preview…' : 'Data Preview'}
+              {busyAction === 'preview' ? 'Loading preview…' : 'Preview & Detect Fields'}
             </button>
             <button
               type="button"
@@ -518,8 +649,17 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
               onClick={handleSave}
               className="h-9 whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 text-[13px] font-medium text-white transition-colors hover:border-[#4096ff] hover:bg-[#4096ff] disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {busyAction === 'save' ? 'Saving…' : 'Save Configuration'}
+              {busyAction === 'save' ? 'Saving…' : isAddingNew ? 'Add & Save Source' : 'Save Configuration'}
             </button>
+            {isAddingNew && config && (
+              <button
+                type="button"
+                onClick={() => applyServerConfig(config)}
+                className="ant-control h-9 px-3 text-[13px]"
+              >
+                Cancel
+              </button>
+            )}
           </div>
 
           {testResult && (
@@ -537,7 +677,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                 </div>
               </div>
               <div>
-                <div className="text-black/[0.45]">Columns detected</div>
+                <div className="text-black/[0.45]">Fields detected</div>
                 <div className="mt-0.5 font-semibold text-black/[0.88] tabular-nums">
                   {testResult.headers.length}
                 </div>
@@ -550,14 +690,25 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
               </div>
             </div>
           )}
+
+          {mappingFlags.length > 0 && (
+            <div className="rounded-[6px] border border-[#ffe58f] bg-[#fffbe6] px-4 py-3 text-[12px] text-[#ad6800]">
+              <div className="font-semibold">Mapping verification notices:</div>
+              <ul className="mt-1 list-disc pl-4">
+                {mappingFlags.map((flag, i) => (
+                  <li key={i}>{flag}</li>
+                ))}
+              </ul>
+            </div>
+          )}
         </div>
       </section>
 
       <section className="ant-card overflow-hidden">
         <div className="border-b border-[#f0f0f0] px-5 py-3.5">
-          <h2 className="m-0 text-[15px] font-semibold text-black/[0.88]">Column mapping</h2>
+          <h2 className="m-0 text-[15px] font-semibold text-black/[0.88]">Automatic & manual column mapping</h2>
           <small className="text-[12px] text-black/[0.45]">
-            Map Metabase columns to Hoora audit fields. BookingId is required for duplicate-safe updates.
+            Recognized fields map automatically. Confirmed mappings are preserved across syncs; extra fields stay stored safely.
           </small>
         </div>
 
@@ -608,6 +759,63 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         </div>
       </section>
 
+      {displayFields.length > 0 && (
+        <section className="ant-card overflow-hidden">
+          <div className="border-b border-[#f0f0f0] px-5 py-3.5">
+            <h2 className="m-0 text-[15px] font-semibold text-black/[0.88]">
+              Detected source fields ({displayFields.length})
+            </h2>
+            <small className="text-[12px] text-black/[0.45]">
+              All source columns are registered without creating duplicate audit columns
+            </small>
+          </div>
+          <div className="audit-scroll max-h-[280px] overflow-auto">
+            <table className="w-full min-w-[680px] border-separate border-spacing-0 text-left text-[12px]">
+              <thead>
+                <tr>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Source Field
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Detected Type
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Mapped To
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Sample Value
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {displayFields.map((df) => (
+                  <tr key={df.fieldPath} className="hover:bg-[#fafafa]">
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 font-mono text-black/[0.85]">
+                      {df.fieldPath}
+                    </td>
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 uppercase text-black/[0.6]">
+                      {df.dataType}
+                    </td>
+                    <td className="border-b border-[#f0f0f0] px-4 py-2">
+                      {df.mappedTo ? (
+                        <span className="rounded bg-[#e6f4ff] px-2 py-0.5 font-medium text-[#0958d9]">
+                          {canonicalFields.find((f) => f.key === df.mappedTo)?.label ?? df.mappedTo}
+                        </span>
+                      ) : (
+                        <span className="text-black/[0.45]">Preserved extra field</span>
+                      )}
+                    </td>
+                    <td className="max-w-[260px] truncate border-b border-[#f0f0f0] px-4 py-2 text-black/[0.65]">
+                      {df.sampleValue || '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       {preview && (
         <section className="ant-card overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#f0f0f0] px-5 py-3.5">
@@ -639,7 +847,7 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                     : 'border-[#d9d9d9] bg-white text-black/[0.72] hover:border-[#4096ff]'
                 }`}
               >
-                Mapped fields
+                Mapped & classified
               </button>
             </div>
           </div>
@@ -654,7 +862,11 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
                       className="sticky top-0 z-[1] whitespace-nowrap border-b border-[#f0f0f0] bg-[#fafafa] px-3.5 py-2.5 font-semibold text-black/[0.88]"
                     >
                       {previewMode === 'mapped'
-                        ? canonicalFields.find((f) => f.key === col)?.label ?? col
+                        ? col === '_derived_category'
+                          ? 'Derived Category'
+                          : col === '_derived_source'
+                            ? 'Derived Source'
+                            : canonicalFields.find((f) => f.key === col)?.label ?? col
                         : col}
                     </th>
                   ))}
@@ -691,10 +903,67 @@ export function DataSourcesView({ onDataChanged }: DataSourcesViewProps) {
         </section>
       )}
 
+      {flaggedRecords.length > 0 && (
+        <section className="ant-card overflow-hidden">
+          <div className="border-b border-[#f0f0f0] px-5 py-3.5">
+            <h2 className="m-0 text-[15px] font-semibold text-black/[0.88]">
+              Flagged sync & classification issues ({flaggedRecords.length})
+            </h2>
+            <small className="text-[12px] text-black/[0.45]">
+              Records requiring Admin review (missing IDs, invalid dates, conflicts, unmapped sources)
+            </small>
+          </div>
+          <div className="audit-scroll max-h-[260px] overflow-auto">
+            <table className="w-full min-w-[640px] border-separate border-spacing-0 text-left text-[12px]">
+              <thead>
+                <tr>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Issue
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Booking ID
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 font-semibold">
+                    Details
+                  </th>
+                  <th className="sticky top-0 border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-2.5 text-right font-semibold">
+                    Action
+                  </th>
+                </tr>
+              </thead>
+              <tbody>
+                {flaggedRecords.map((flag) => (
+                  <tr key={flag.id} className="hover:bg-[#fafafa]">
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 font-medium text-[#cf1322]">
+                      {flag.issueType}
+                    </td>
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 font-mono">
+                      {flag.bookingId || '—'}
+                    </td>
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 text-black/[0.75]">
+                      {flag.details}
+                    </td>
+                    <td className="border-b border-[#f0f0f0] px-4 py-2 text-right">
+                      <button
+                        type="button"
+                        onClick={() => void handleResolveFlag(flag.id)}
+                        className="ant-control !h-7 px-2.5 text-[11px]"
+                      >
+                        Dismiss
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
       <ConfirmDialog
         open={confirmDisconnect}
-        title="Disconnect Metabase data source?"
-        description="Automatic synchronization will stop and the saved connection credentials will be removed. All synced bookings, audit statuses, remarks, and custom columns will remain preserved."
+        title="Disconnect data source?"
+        description="Automatic synchronization will stop and saved connection credentials will be removed. All synced bookings, audit statuses, remarks, and custom columns will remain preserved."
         confirmLabel="Disconnect"
         onConfirm={handleDisconnect}
         onCancel={() => setConfirmDisconnect(false)}
