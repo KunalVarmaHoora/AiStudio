@@ -3,7 +3,7 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
-import {fetchMetabaseSafely} from './netlify/functions/metabase-proxy.mjs';
+import {onRequest as metabaseProxyHandler} from './functions/api/metabase-proxy.ts';
 
 export default defineConfig(() => {
   return {
@@ -11,27 +11,33 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       {
-        name: 'metabase-dev-proxy',
+        name: 'metabase-cf-dev-proxy',
         apply: 'serve',
         configureServer(server) {
-          server.middlewares.use('/.netlify/functions/metabase-proxy', async (req, res) => {
-            res.setHeader('Cache-Control', 'no-store');
-            res.setHeader('X-Content-Type-Options', 'nosniff');
-            if (req.method !== 'GET') {
-              res.statusCode = 405;
-              res.setHeader('Content-Type', 'application/json; charset=utf-8');
-              res.end(JSON.stringify({error: 'Method not allowed. Use GET.'}));
-              return;
-            }
-            const parsed = new URL(req.url || '/', 'http://127.0.0.1');
-            const targetUrl = parsed.searchParams.get('url') || '';
-            const result = await fetchMetabaseSafely(targetUrl);
-            res.statusCode = result.status;
-            res.setHeader('Content-Type', result.contentType);
-            if (result.resolvedFormat) {
-              res.setHeader('X-Metabase-Format', result.resolvedFormat);
-            }
-            res.end(result.body);
+          server.middlewares.use('/api/metabase-proxy', async (req, res) => {
+            const origin = `http://${req.headers.host || '127.0.0.1:3000'}`;
+            const requestUrl = `${origin}/api/metabase-proxy${req.url || ''}`;
+            const cfRequest = new Request(requestUrl, {
+              method: req.method || 'GET',
+              headers: Object.entries(req.headers).reduce<Record<string, string>>((acc, [k, v]) => {
+                if (typeof v === 'string') acc[k] = v;
+                else if (Array.isArray(v)) acc[k] = v.join(', ');
+                return acc;
+              }, {}),
+            });
+            const response = await metabaseProxyHandler({
+              request: cfRequest,
+              env: {
+                // Local dev server only; Cloudflare production/preview stays fail-closed until Access is configured.
+                ALLOW_UNAUTHENTICATED_LOCAL_PROXY: 'true',
+              },
+            });
+            res.statusCode = response.status;
+            response.headers.forEach((value, key) => {
+              res.setHeader(key, value);
+            });
+            const body = await response.text();
+            res.end(body);
           });
         },
       },

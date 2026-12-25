@@ -5,8 +5,10 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:cf": "npx wrangler pages dev dist",
     "build": "vite build",
     "preview": "vite preview",
+    "deploy:cf": "npx wrangler pages deploy dist --project-name hoora-cancellation-audit",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit"
   },

@@ -167,7 +167,7 @@ export function DataSourcesView({
         setDetectedFormat(fetched.format);
         setDetectedFetchMode(fetched.fetchMode);
         setNotice(
-          `Connection succeeded via ${fetched.fetchMode === 'direct' ? 'direct fetch' : 'Netlify proxy'}, but the endpoint returned 0 rows. Existing historical records remain untouched.`,
+          `Connection succeeded via ${fetched.fetchMode === 'direct' ? 'direct fetch' : 'Cloudflare Pages proxy'}, but the endpoint returned 0 rows. Existing historical records remain untouched.`,
         );
         return;
       }
@@ -181,7 +181,7 @@ export function DataSourcesView({
       setDetectedFormat(fetched.format);
       setDetectedFetchMode(fetched.fetchMode);
       setNotice(
-        `Connected (${fetched.fetchMode === 'direct' ? 'direct browser fetch' : 'secure Netlify proxy'}): detected ${detected.detectedFields.length} fields across ${objects.length} records. Review the auto-mapping and save to sync.`,
+        `Connected (${fetched.fetchMode === 'direct' ? 'direct browser fetch' : 'Cloudflare Pages proxy'}): detected ${detected.detectedFields.length} fields across ${objects.length} records. Review the auto-mapping and save to sync.`,
       );
     } catch (err: unknown) {
       setLocalError(err instanceof Error ? err.message : 'Unable to connect to Metabase URL.');
@@ -295,7 +295,7 @@ export function DataSourcesView({
   return (
     <div className="space-y-4">
       <div className="rounded-[8px] border border-[#ffe58f] bg-[#fffbe6] px-4 py-2.5 text-[12px] text-[#ad6800]">
-        Browser-local mode: auto-sync runs every 30 minutes while this app is open (with catch-up sync when reopened) and stores records per browser. The Netlify proxy restricts access to the approved Metabase public endpoint only and does not provide server-side authentication or shared storage.
+        Browser-local mode: auto-sync runs every 30 minutes while this app is open (with catch-up sync when reopened) and stores records per browser. The Cloudflare Pages proxy restricts access to the approved Metabase endpoint and requires Cloudflare Access verification before enabling live production sync.
       </div>
 
       {activeError && (
@@ -345,7 +345,7 @@ export function DataSourcesView({
             />
             {config.fetchMode && (
               <span className="rounded-[4px] border border-[#d9d9d9] bg-[#fafafa] px-2 py-0.5 text-[11px] font-medium text-black/[0.65]">
-                Via {config.fetchMode === 'direct' ? 'Direct Fetch' : 'Netlify Proxy'}
+                Via {config.fetchMode === 'direct' ? 'Direct Fetch' : 'Cloudflare Proxy'}
               </span>
             )}
           </div>

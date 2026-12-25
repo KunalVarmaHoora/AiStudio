@@ -1,0 +1,13 @@
+name = "hoora-cancellation-audit"
+pages_build_output_dir = "dist"
+compatibility_date = "2026-12-01"
+
+# Free-tier Pages configuration only (no D1, KV, R2, or paid bindings).
+# Configure the following secrets/vars in Cloudflare Pages -> Settings -> Environment Variables
+# for BOTH Production and Preview environments AFTER enabling Cloudflare Access:
+#   ENABLE_METABASE_PROXY = "true"
+#   CF_ACCESS_TEAM_DOMAIN = "<your-team>.cloudflareaccess.com"
+#   CF_ACCESS_AUD         = "<access-application-aud-tag>"
+#   ALLOWED_EMAIL_DOMAIN  = "hoora.in"
+#   (Optional) ALLOWED_EMAILS = "user1@hoora.in,user2@hoora.in"
+#   (Optional) METABASE_ALLOWED_HOSTS = "metabase.admin.hoora.in"

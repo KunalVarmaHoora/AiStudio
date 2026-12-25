@@ -13,7 +13,7 @@ export const DEFAULT_METABASE_URL =
   'https://metabase.admin.hoora.in/public/question/0b52057a-4baa-4b42-b874-43d782be09c7.json';
 
 export const AUTO_SYNC_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
-const PROXY_ENDPOINT = '/.netlify/functions/metabase-proxy';
+const PROXY_ENDPOINT = '/api/metabase-proxy';
 const FETCH_TIMEOUT_MS = 20_000;
 const APPROVED_HOST = 'metabase.admin.hoora.in';
 const PUBLIC_QUESTION_RE =
@@ -517,7 +517,7 @@ export async function fetchMetabaseText(rawUrl: string): Promise<{
     }
   } catch {
     // Expected when Metabase blocks cross-origin browser reads (no Access-Control-Allow-Origin).
-    // Fall through to the strictly allowlisted Netlify proxy function.
+    // Fall through to the strictly allowlisted Cloudflare Pages Function proxy.
   } finally {
     clearTimeout(directTimer);
   }
