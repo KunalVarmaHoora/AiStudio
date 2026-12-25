@@ -113,8 +113,6 @@ export interface BookingRecord {
   auditStatus: string;
   remarks: string;
   auditRemarks: string;
-  statusRemarks: string;
-  generalRemarks: string;
   customValues: Record<string, string>;
   auditUpdatedBy: string;
   auditUpdatedByName: string;

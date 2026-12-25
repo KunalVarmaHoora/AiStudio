@@ -40,6 +40,7 @@ async function apiRequest<T>(path: string, init?: RequestInit): Promise<T> {
   }
 
   const res = await fetch(path, {
+    cache: 'no-store',
     credentials: 'include',
     ...init,
     headers,
@@ -213,8 +214,6 @@ export const api = {
       auditStatus?: string;
       remarks?: string;
       auditRemarks?: string;
-      statusRemarks?: string;
-      generalRemarks?: string;
       customValues?: Record<string, string>;
       expectedVersion?: number;
     },
@@ -224,8 +223,6 @@ export const api = {
       auditStatus: string;
       remarks: string;
       auditRemarks: string;
-      statusRemarks: string;
-      generalRemarks: string;
       customValues: Record<string, string>;
       updatedBy: string;
       updatedByName: string;

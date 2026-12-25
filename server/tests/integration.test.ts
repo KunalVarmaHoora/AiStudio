@@ -650,8 +650,6 @@ async function main() {
       body: {
         auditStatus: 'Correct',
         auditRemarks: 'Confirmed SP rejection',
-        statusRemarks: 'Status valid',
-        generalRemarks: 'Follow up closed',
         customValues: { [col1Key]: 'Approved' },
         expectedVersion: 1,
       },
@@ -674,7 +672,7 @@ async function main() {
     const histRes = await jsonRequest(base, '/api/bookings/BK-25-P1/history', { token: auditToken });
     assert.equal(histRes.status, 200);
     const historyItems = histRes.data.history as Array<Record<string, unknown>>;
-    assert.ok(historyItems.length >= 4);
+    assert.ok(historyItems.length >= 3);
     assert.equal(historyItems[0].userName, 'Riya Auditor');
 
     // Admin verifies & overrides one Unmapped record (BK-25-NOSRC -> Customer)
@@ -702,8 +700,6 @@ async function main() {
     assert.equal(p1Item.serviceAmount, '1850');
     assert.equal(p1Item.auditStatus, 'Correct');
     assert.equal(p1Item.auditRemarks, 'Confirmed SP rejection');
-    assert.equal(p1Item.statusRemarks, 'Status valid');
-    assert.equal(p1Item.generalRemarks, 'Follow up closed');
     assert.equal((p1Item.customValues as Record<string, string>)[col1Key], 'Approved');
     assert.equal((p1Item.extraFields as Record<string, string>).newExtraField, 'Added in Day 26 schema');
 

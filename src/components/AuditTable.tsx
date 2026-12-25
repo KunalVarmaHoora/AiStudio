@@ -6,8 +6,6 @@ import type { AuditView, BookingRecord, CustomColumn } from '../types/audit';
 export interface AuditPatch {
   auditStatus?: string;
   auditRemarks?: string;
-  statusRemarks?: string;
-  generalRemarks?: string;
   customValues?: Record<string, string>;
   expectedVersion?: number;
 }
@@ -169,12 +167,6 @@ export function AuditTable({
             <th className="sticky top-0 z-[1] min-w-[180px] whitespace-nowrap border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-3 text-left text-[12px] font-semibold text-black/[0.88]">
               Audit remarks
             </th>
-            <th className="sticky top-0 z-[1] min-w-[180px] whitespace-nowrap border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-3 text-left text-[12px] font-semibold text-black/[0.88]">
-              Status remarks
-            </th>
-            <th className="sticky top-0 z-[1] min-w-[180px] whitespace-nowrap border-b border-[#f0f0f0] bg-[#fafafa] px-4 py-3 text-left text-[12px] font-semibold text-black/[0.88]">
-              General remarks
-            </th>
             {scopedCustomCols.map((col) => (
               <th
                 key={col.key}
@@ -296,36 +288,6 @@ export function AuditTable({
                     onCommit={(auditRemarks) =>
                       onUpdateAudit(id, {
                         auditRemarks,
-                        expectedVersion: row.auditVersion,
-                      })
-                    }
-                    className="ant-control !h-8 w-full max-w-[185px] px-2.5 text-[12px] placeholder:text-black/[0.3]"
-                  />
-                </td>
-
-                <td className="min-w-[180px] border-b border-[#f0f0f0] px-4 py-3 align-top">
-                  <DeferredInput
-                    value={row.statusRemarks || ''}
-                    ariaLabel={`Status remarks for ${id}`}
-                    placeholder="Add status remarks"
-                    onCommit={(statusRemarks) =>
-                      onUpdateAudit(id, {
-                        statusRemarks,
-                        expectedVersion: row.auditVersion,
-                      })
-                    }
-                    className="ant-control !h-8 w-full max-w-[185px] px-2.5 text-[12px] placeholder:text-black/[0.3]"
-                  />
-                </td>
-
-                <td className="min-w-[180px] border-b border-[#f0f0f0] px-4 py-3 align-top">
-                  <DeferredInput
-                    value={row.generalRemarks || ''}
-                    ariaLabel={`General remarks for ${id}`}
-                    placeholder="Add general remarks"
-                    onCommit={(generalRemarks) =>
-                      onUpdateAudit(id, {
-                        generalRemarks,
                         expectedVersion: row.auditVersion,
                       })
                     }

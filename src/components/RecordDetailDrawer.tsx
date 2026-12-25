@@ -45,8 +45,6 @@ export function RecordDetailDrawer({
   const [copied, setCopied] = useState(false);
   const [auditStatus, setAuditStatus] = useState('Not reviewed');
   const [auditRemarks, setAuditRemarks] = useState('');
-  const [statusRemarks, setStatusRemarks] = useState('');
-  const [generalRemarks, setGeneralRemarks] = useState('');
   const [customDraft, setCustomDraft] = useState<Record<string, string>>({});
 
   const [savingAudit, setSavingAudit] = useState(false);
@@ -77,8 +75,6 @@ export function RecordDetailDrawer({
     setCopied(false);
     setAuditStatus(row.auditStatus || 'Not reviewed');
     setAuditRemarks(row.auditRemarks || '');
-    setStatusRemarks(row.statusRemarks || '');
-    setGeneralRemarks(row.generalRemarks || '');
     setCustomDraft({ ...(row.customValues || {}) });
     setOverrideCategory(row.classificationOverride || '');
     setOverrideReason(row.classificationOverrideReason || '');
@@ -91,8 +87,6 @@ export function RecordDetailDrawer({
     row &&
       (auditStatus !== (row.auditStatus || 'Not reviewed') ||
         auditRemarks !== (row.auditRemarks || '') ||
-        statusRemarks !== (row.statusRemarks || '') ||
-        generalRemarks !== (row.generalRemarks || '') ||
         customCols.some((c) => (customDraft[c.key] || '') !== (row.customValues?.[c.key] || ''))),
   );
 
@@ -146,8 +140,6 @@ export function RecordDetailDrawer({
     const ok = await onUpdateAudit(bookingId, {
       auditStatus,
       auditRemarks,
-      statusRemarks,
-      generalRemarks,
       customValues: Object.keys(customValuesPatch).length > 0 ? customValuesPatch : undefined,
       expectedVersion: row.auditVersion,
     });
@@ -297,28 +289,6 @@ export function RecordDetailDrawer({
                   value={auditRemarks}
                   onChange={(e) => setAuditRemarks(e.target.value)}
                   placeholder="Add audit remarks"
-                  rows={2}
-                  className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:shadow-[0_0_0_2px_rgba(5,145,255,0.12)] focus:outline-none"
-                />
-              </label>
-
-              <label className="grid gap-1 text-xs font-medium text-black/[0.65]">
-                Status remarks
-                <textarea
-                  value={statusRemarks}
-                  onChange={(e) => setStatusRemarks(e.target.value)}
-                  placeholder="Add status remarks"
-                  rows={2}
-                  className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:shadow-[0_0_0_2px_rgba(5,145,255,0.12)] focus:outline-none"
-                />
-              </label>
-
-              <label className="grid gap-1 text-xs font-medium text-black/[0.65]">
-                General remarks
-                <textarea
-                  value={generalRemarks}
-                  onChange={(e) => setGeneralRemarks(e.target.value)}
-                  placeholder="Add general remarks"
                   rows={2}
                   className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:shadow-[0_0_0_2px_rgba(5,145,255,0.12)] focus:outline-none"
                 />

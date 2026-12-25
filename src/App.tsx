@@ -251,8 +251,6 @@ export default function App() {
                       auditStatus: updated.auditStatus,
                       remarks: updated.remarks,
                       auditRemarks: updated.auditRemarks,
-                      statusRemarks: updated.statusRemarks,
-                      generalRemarks: updated.generalRemarks,
                       customValues: updated.customValues,
                       auditUpdatedBy: updated.updatedBy,
                       auditUpdatedByName: updated.updatedByName,

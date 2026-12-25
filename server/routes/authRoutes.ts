@@ -50,6 +50,7 @@ export function createAuthRouter(db: AppDatabase, config: ServerConfig): Router 
   };
 
   router.get('/status', (_req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     try {
       const envAdminConfigured = Boolean(
         (config.adminEmail || config.adminUsername) && config.adminPassword,
@@ -231,6 +232,7 @@ export function createAuthRouter(db: AppDatabase, config: ServerConfig): Router 
   });
 
   router.get('/me', requireAuth, (req: AuthenticatedRequest, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ user: req.user });
   });
 
