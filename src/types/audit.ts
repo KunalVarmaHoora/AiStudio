@@ -1,8 +1,35 @@
 export type AuditView = 'Partner' | 'Customer' | 'Hoora';
-export type PageView = 'Dashboard' | AuditView | 'Unmapped';
+export type PageView = 'Dashboard' | AuditView | 'Unmapped' | 'DataSources' | 'UserManagement';
 export type CustomColumnType = 'text' | 'long_text' | 'number' | 'date' | 'dropdown' | 'boolean';
 export type CustomColumnScope = 'all' | AuditView;
 export type CancellationCategory = AuditView | 'Unmapped';
+export type UserRole = 'admin' | 'user';
+export type UserAccountStatus = 'active' | 'inactive';
+
+export interface AuthUser {
+  id: string;
+  fullName: string;
+  email: string;
+  role: UserRole;
+  status: UserAccountStatus;
+  createdAt: string;
+  lastLoginAt: string | null;
+}
+
+export interface LocalUserRecord extends AuthUser {
+  passwordHash: string;
+  sessionVersion: number;
+  updatedAt: string;
+}
+
+export interface AuthSession {
+  token: string;
+  userId: string;
+  sessionVersion: number;
+  rememberMe: boolean;
+  createdAt: string;
+  expiresAt: string;
+}
 
 export interface CustomColumn {
   key: string;
@@ -23,6 +50,7 @@ export interface AuditHistoryEntry {
   actionType: string;
   createdAt: string;
   createdAtIst: string;
+  updatedBy?: string;
 }
 
 export interface BookingRecord {
@@ -88,6 +116,7 @@ export interface BookingRecord {
   customValues: Record<string, string>;
   auditUpdatedAt: string;
   auditUpdatedAtIst: string;
+  auditUpdatedBy?: string;
   auditVersion: number;
 }
 
@@ -165,4 +194,84 @@ export interface SummaryResponse {
     byCity: ChartBucket[];
     byService: ChartBucket[];
   };
+}
+
+export type MappingTargetKey =
+  | 'bookingId'
+  | 'createdDate'
+  | 'bookingType'
+  | 'bookingTime'
+  | 'timelogCreatedAt'
+  | 'medium'
+  | 'status'
+  | 'customerId'
+  | 'customerName'
+  | 'customerNumber'
+  | 'partnerId'
+  | 'partnerName'
+  | 'city'
+  | 'quadrantName'
+  | 'serviceName'
+  | 'serviceAmount'
+  | 'rescheduled'
+  | 'partnerSource'
+  | 'partnerNote'
+  | 'partnerComment'
+  | 'partnerCreatedBy'
+  | 'partnerCreatedAt'
+  | 'partnerEvidence'
+  | 'customerSource'
+  | 'customerNote'
+  | 'customerComment'
+  | 'customerCreatedBy'
+  | 'customerCreatedAt'
+  | 'hooraSource'
+  | 'hooraNote'
+  | 'hooraComment'
+  | 'hooraCreatedBy'
+  | 'hooraCreatedAt'
+  | 'cancellationSource'
+  | 'cancellationReason'
+  | 'cancellationComment'
+  | 'cancelledBy'
+  | 'cancelledAt';
+
+export type ColumnMapping = Partial<Record<MappingTargetKey, string>>;
+
+export interface DetectedFieldInfo {
+  field: string;
+  type: 'string' | 'number' | 'boolean' | 'date' | 'array' | 'object' | 'empty';
+  nonNullCount: number;
+  samplePreview: string;
+  mappedTo: MappingTargetKey | null;
+  ambiguous: boolean;
+}
+
+export interface SyncRunSummary {
+  fetched: number;
+  inserted: number;
+  updated: number;
+  skipped: number;
+  duplicatesInBatch: number;
+  conflicts: number;
+  emptyResponse: boolean;
+  missingRequired: string[];
+  ambiguousFields: string[];
+}
+
+export interface MetabaseConfig {
+  url: string;
+  format: 'json' | 'csv';
+  connected: boolean;
+  mapping: ColumnMapping;
+  detectedFields: DetectedFieldInfo[];
+  autoSyncEnabled: boolean;
+  syncPaused: boolean;
+  autoSyncIntervalMs: number;
+  lastSyncAt: string | null;
+  nextScheduledSyncAt: string | null;
+  lastSyncStatus: 'idle' | 'syncing' | 'success' | 'error';
+  lastSyncError: string | null;
+  lastSyncSummary: SyncRunSummary | null;
+  fetchMode: 'direct' | 'proxy' | null;
 }

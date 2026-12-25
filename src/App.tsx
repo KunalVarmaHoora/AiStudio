@@ -1,29 +1,48 @@
-import { Download, Trash2, Upload } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Database, Download, Trash2, Upload, Users } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type AuditPatch, AuditTable } from './components/AuditTable';
 import { ConfirmDialog } from './components/ConfirmDialog';
 import { CustomColumnModal } from './components/CustomColumnModal';
+import { DataSourcesView } from './components/DataSourcesView';
 import { DateRangePicker } from './components/DateRangePicker';
 import { DistributionChart } from './components/DistributionChart';
 import { ImportModal } from './components/ImportModal';
+import { LoginView } from './components/LoginView';
 import { RecordDetailDrawer } from './components/RecordDetailDrawer';
+import { UserManagementView } from './components/UserManagementView';
+import { UserProfileMenu } from './components/UserProfileMenu';
 import { formatINR, VIEWS } from './data/auditData';
+import { logoutCurrentUser, restoreSession } from './lib/authStore';
 import {
   clearAllLocalData,
   deleteCustomColumn,
   exportCategoryCsv,
   type ImportResult,
   loadCustomColumns,
+  mergeIncomingRecords,
+  parseDatasetObjects,
   queryBookingsAndSummary,
   saveCustomColumn,
   updateBookingAudit,
 } from './lib/localStore';
+import {
+  buildNextScheduledSyncIso,
+  detectFieldsAndMapping,
+  emptySyncSummary,
+  fetchMetabaseText,
+  isCatchUpSyncDue,
+  loadMetabaseConfig,
+  saveMetabaseConfig,
+} from './lib/metabaseStore';
+import { hasPermission } from './lib/permissions';
 import type {
   AuditFilters,
+  AuthUser,
   BookingRecord,
   CustomColumn,
   CustomColumnScope,
   CustomColumnType,
+  MetabaseConfig,
   PageView,
 } from './types/audit';
 
@@ -43,6 +62,7 @@ const EMPTY_FILTERS: AuditFilters = {
 };
 
 export default function App() {
+  const [currentUser, setCurrentUser] = useState<AuthUser | null>(() => restoreSession());
   const [pageView, setPageView] = useState<PageView>('Dashboard');
   const [filters, setFilters] = useState<AuditFilters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState('');
@@ -60,6 +80,210 @@ export default function App() {
   const [pendingDeleteCol, setPendingDeleteCol] = useState<CustomColumn | null>(null);
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
+  const [metabaseConfig, setMetabaseConfig] = useState<MetabaseConfig>(() => loadMetabaseConfig());
+  const [syncingMetabase, setSyncingMetabase] = useState(false);
+  const syncInFlightRef = useRef(false);
+
+  const role = currentUser?.role ?? null;
+  const perms = useMemo(
+    () => ({
+      viewDashboard: hasPermission(role, 'viewDashboard'),
+      viewPartner: hasPermission(role, 'viewPartner'),
+      viewCustomer: hasPermission(role, 'viewCustomer'),
+      viewHoora: hasPermission(role, 'viewHoora'),
+      viewChartsAndKpis: hasPermission(role, 'viewChartsAndKpis'),
+      applyFilters: hasPermission(role, 'applyFilters'),
+      searchRecords: hasPermission(role, 'searchRecords'),
+      viewRecordDetails: hasPermission(role, 'viewRecordDetails'),
+      createCustomColumns: hasPermission(role, 'createCustomColumns'),
+      editCustomColumnValues: hasPermission(role, 'editCustomColumnValues'),
+      updateAuditStatus: hasPermission(role, 'updateAuditStatus'),
+      editAuditRemarks: hasPermission(role, 'editAuditRemarks'),
+      editColumnConfig: hasPermission(role, 'editColumnConfig'),
+      deleteCustomColumns: hasPermission(role, 'deleteCustomColumns'),
+      importData: hasPermission(role, 'importData'),
+      exportCsv: hasPermission(role, 'exportCsv'),
+      clearData: hasPermission(role, 'clearData'),
+      manageUsers: hasPermission(role, 'manageUsers'),
+      overrideClassification: hasPermission(role, 'overrideClassification'),
+      accessUnmapped: hasPermission(role, 'accessUnmapped'),
+      manageDataSources: hasPermission(role, 'manageDataSources'),
+      configureMetabaseUrl: hasPermission(role, 'configureMetabaseUrl'),
+      configureColumnMapping: hasPermission(role, 'configureColumnMapping'),
+      manualSync: hasPermission(role, 'manualSync'),
+      configureAutoSync: hasPermission(role, 'configureAutoSync'),
+      logout: hasPermission(role, 'logout'),
+    }),
+    [role],
+  );
+
+  const canAccessView = useCallback(
+    (view: PageView): boolean => {
+      switch (view) {
+        case 'Dashboard':
+          return perms.viewDashboard;
+        case 'Partner':
+          return perms.viewPartner;
+        case 'Customer':
+          return perms.viewCustomer;
+        case 'Hoora':
+          return perms.viewHoora;
+        case 'Unmapped':
+          return perms.accessUnmapped;
+        case 'DataSources':
+          return perms.manageDataSources;
+        case 'UserManagement':
+          return perms.manageUsers;
+      }
+    },
+    [perms],
+  );
+
+  const effectivePageView: PageView = canAccessView(pageView) ? pageView : 'Dashboard';
+  const isUserManagementView = effectivePageView === 'UserManagement';
+  const isDataSourcesView = effectivePageView === 'DataSources';
+  const isAdminPanelView = isUserManagementView || isDataSourcesView;
+  const auditView = isAdminPanelView ? 'Dashboard' : effectivePageView;
+
+  const persistMetabaseConfig = useCallback((next: MetabaseConfig) => {
+    saveMetabaseConfig(next);
+    setMetabaseConfig(next);
+  }, []);
+
+  const handleMetabaseSync = useCallback(
+    async (overrideConfig?: MetabaseConfig) => {
+      if (!perms.manualSync && !overrideConfig) return;
+      if (!perms.manageDataSources) return;
+      if (syncInFlightRef.current) return;
+
+      const activeConfig = overrideConfig ?? loadMetabaseConfig();
+      if (!activeConfig.connected || !activeConfig.url) return;
+
+      syncInFlightRef.current = true;
+      setSyncingMetabase(true);
+      persistMetabaseConfig({
+        ...activeConfig,
+        lastSyncStatus: 'syncing',
+        lastSyncError: null,
+      });
+
+      try {
+        const fetched = await fetchMetabaseText(activeConfig.url);
+        const objects = parseDatasetObjects(fetched.text, fetched.format);
+        const nowIso = new Date().toISOString();
+
+        if (objects.length === 0) {
+          persistMetabaseConfig({
+            ...activeConfig,
+            format: fetched.format,
+            fetchMode: fetched.fetchMode,
+            lastSyncAt: nowIso,
+            nextScheduledSyncAt:
+              activeConfig.autoSyncEnabled && !activeConfig.syncPaused
+                ? buildNextScheduledSyncIso(nowIso)
+                : null,
+            lastSyncStatus: 'success',
+            lastSyncError: null,
+            lastSyncSummary: emptySyncSummary(),
+          });
+          setNotice(
+            'Metabase returned 0 records. All existing historical bookings and audit edits were preserved.',
+          );
+          return;
+        }
+
+        const detected = detectFieldsAndMapping(objects, activeConfig.mapping);
+        const mergeRes = mergeIncomingRecords(objects, detected.mapping);
+
+        persistMetabaseConfig({
+          ...activeConfig,
+          format: fetched.format,
+          fetchMode: fetched.fetchMode,
+          mapping: detected.mapping,
+          detectedFields: detected.detectedFields,
+          lastSyncAt: nowIso,
+          nextScheduledSyncAt:
+            activeConfig.autoSyncEnabled && !activeConfig.syncPaused
+              ? buildNextScheduledSyncIso(nowIso)
+              : null,
+          lastSyncStatus: 'success',
+          lastSyncError: null,
+          lastSyncSummary: {
+            ...mergeRes,
+            missingRequired: detected.missingRequired,
+            ambiguousFields: detected.ambiguousFields,
+          },
+        });
+        setRefreshTick((t) => t + 1);
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error ? err.message : 'Unable to synchronize data from Metabase.';
+        persistMetabaseConfig({
+          ...activeConfig,
+          lastSyncStatus: 'error',
+          lastSyncError: message,
+          nextScheduledSyncAt:
+            activeConfig.autoSyncEnabled && !activeConfig.syncPaused
+              ? buildNextScheduledSyncIso()
+              : null,
+        });
+      } finally {
+        syncInFlightRef.current = false;
+        setSyncingMetabase(false);
+      }
+    },
+    [perms.manualSync, perms.manageDataSources, persistMetabaseConfig],
+  );
+
+  const handleDisconnectMetabase = useCallback(() => {
+    if (!perms.configureMetabaseUrl) return;
+    const current = loadMetabaseConfig();
+    persistMetabaseConfig({
+      ...current,
+      connected: false,
+      syncPaused: false,
+      nextScheduledSyncAt: null,
+      lastSyncStatus: 'idle',
+      lastSyncError: null,
+    });
+  }, [perms.configureMetabaseUrl, persistMetabaseConfig]);
+
+  // Trigger catch-up sync when reopened after 30 minutes & schedule checks while open
+  useEffect(() => {
+    if (!currentUser || !perms.manageDataSources) return;
+    if (!metabaseConfig.connected || !metabaseConfig.autoSyncEnabled || metabaseConfig.syncPaused) {
+      return;
+    }
+
+    if (isCatchUpSyncDue(metabaseConfig)) {
+      void handleMetabaseSync(metabaseConfig);
+    }
+
+    const timer = setInterval(() => {
+      const latest = loadMetabaseConfig();
+      if (isCatchUpSyncDue(latest)) {
+        void handleMetabaseSync(latest);
+      }
+    }, 60_000);
+
+    return () => clearInterval(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    currentUser,
+    perms.manageDataSources,
+    metabaseConfig.connected,
+    metabaseConfig.autoSyncEnabled,
+    metabaseConfig.syncPaused,
+    handleMetabaseSync,
+  ]);
+
+  useEffect(() => {
+    if (currentUser && pageView !== effectivePageView) {
+      setPageView(effectivePageView);
+      setPage(1);
+      setSelectedBookingId(null);
+    }
+  }, [currentUser, pageView, effectivePageView]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -70,9 +294,9 @@ export default function App() {
   }, [searchInput]);
 
   const { bookings: bookingsRes, summary } = useMemo(
-    () => queryBookingsAndSummary(pageView, filters, page, pageSize),
+    () => queryBookingsAndSummary(auditView, filters, page, pageSize),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pageView, filters, page, pageSize, refreshTick],
+    [auditView, filters, page, pageSize, refreshTick],
   );
 
   const rows = bookingsRes.items;
@@ -81,22 +305,73 @@ export default function App() {
   const filterOptions = bookingsRes.filterOptions;
 
   const selectedRow = useMemo<BookingRecord | null>(
-    () => (selectedBookingId ? rows.find((r) => r.bookingId === selectedBookingId) ?? null : null),
-    [selectedBookingId, rows],
+    () =>
+      perms.viewRecordDetails && selectedBookingId
+        ? rows.find((r) => r.bookingId === selectedBookingId) ?? null
+        : null,
+    [perms.viewRecordDetails, selectedBookingId, rows],
   );
 
+  const resetUiOverlays = useCallback(() => {
+    setImportOpen(false);
+    setCustomColOpen(false);
+    setEditingCol(null);
+    setPendingDeleteCol(null);
+    setConfirmClearOpen(false);
+    setSelectedBookingId(null);
+    setNotice('');
+    setError('');
+  }, []);
+
+  const handleAuthenticated = useCallback(
+    (user: AuthUser) => {
+      setCurrentUser(user);
+      setPageView('Dashboard');
+      setPage(1);
+      resetUiOverlays();
+      setCols(loadCustomColumns());
+      setRefreshTick((t) => t + 1);
+    },
+    [resetUiOverlays],
+  );
+
+  const handleLogout = useCallback(() => {
+    logoutCurrentUser();
+    setCurrentUser(null);
+    setPageView('Dashboard');
+    setPage(1);
+    resetUiOverlays();
+  }, [resetUiOverlays]);
+
+  const handleNavigate = (nextView: PageView) => {
+    if (!canAccessView(nextView)) {
+      setError('You do not have permission to access that section.');
+      return;
+    }
+    setError('');
+    setPageView(nextView);
+    setPage(1);
+    setSelectedBookingId(null);
+  };
+
   const updateFilter = (patch: Partial<AuditFilters>) => {
+    if (!perms.applyFilters) return;
     setFilters((prev) => ({ ...prev, ...patch }));
     setPage(1);
   };
 
   const handleResetFilters = () => {
+    if (!perms.applyFilters && !perms.searchRecords) return;
     setSearchInput('');
     setFilters(EMPTY_FILTERS);
     setPage(1);
   };
 
   const handleImported = (res: ImportResult) => {
+    if (!perms.importData) {
+      setError('Only Admin can import CSV / JSON data.');
+      return;
+    }
     setError('');
     setNotice(
       `Imported ${res.inserted} new and updated ${res.updated} existing records` +
@@ -107,21 +382,51 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   };
 
-  const handleUpdateAudit = useCallback(async (bookingId: string, patch: AuditPatch): Promise<boolean> => {
-    setError('');
-    try {
-      const updated = updateBookingAudit(bookingId, patch);
-      if (!updated) {
-        setError('Booking record not found.');
+  const handleUpdateAudit = useCallback(
+    async (bookingId: string, patch: AuditPatch): Promise<boolean> => {
+      setError('');
+      const sanitized: {
+        auditStatus?: string;
+        auditRemarks?: string;
+        customValues?: Record<string, string>;
+      } = {};
+      if (patch.auditStatus !== undefined && perms.updateAuditStatus) {
+        sanitized.auditStatus = patch.auditStatus;
+      }
+      if (patch.auditRemarks !== undefined && perms.editAuditRemarks) {
+        sanitized.auditRemarks = patch.auditRemarks;
+      }
+      if (patch.customValues !== undefined && perms.editCustomColumnValues) {
+        sanitized.customValues = patch.customValues;
+      }
+      if (Object.keys(sanitized).length === 0) {
+        setError('You do not have permission to update this audit field.');
         return false;
       }
-      setRefreshTick((t) => t + 1);
-      return true;
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Unable to save audit update.');
-      return false;
-    }
-  }, []);
+
+      try {
+        const updated = updateBookingAudit(bookingId, {
+          ...sanitized,
+          updatedBy: currentUser?.email,
+        });
+        if (!updated) {
+          setError('Booking record not found.');
+          return false;
+        }
+        setRefreshTick((t) => t + 1);
+        return true;
+      } catch (err: unknown) {
+        setError(err instanceof Error ? err.message : 'Unable to save audit update.');
+        return false;
+      }
+    },
+    [
+      perms.updateAuditStatus,
+      perms.editAuditRemarks,
+      perms.editCustomColumnValues,
+      currentUser?.email,
+    ],
+  );
 
   const handleSaveColumn = async (payload: {
     key?: string;
@@ -130,6 +435,13 @@ export default function App() {
     opts: string[];
     scope: CustomColumnScope;
   }) => {
+    if (payload.key) {
+      if (!perms.editColumnConfig) {
+        throw new Error('Only Admin can edit custom column configuration.');
+      }
+    } else if (!perms.createCustomColumns) {
+      throw new Error('You do not have permission to create custom columns.');
+    }
     saveCustomColumn(payload);
     setCols(loadCustomColumns());
     setRefreshTick((t) => t + 1);
@@ -137,6 +449,11 @@ export default function App() {
 
   const handleConfirmDeleteColumn = () => {
     if (!pendingDeleteCol) return;
+    if (!perms.deleteCustomColumns) {
+      setPendingDeleteCol(null);
+      setError('Only Admin can delete custom columns.');
+      return;
+    }
     deleteCustomColumn(pendingDeleteCol.key);
     setCols(loadCustomColumns());
     setPendingDeleteCol(null);
@@ -144,10 +461,19 @@ export default function App() {
   };
 
   const handleExportCsv = () => {
-    exportCategoryCsv(pageView, filters, cols);
+    if (!perms.exportCsv) {
+      setError('Only Admin can export CSV files.');
+      return;
+    }
+    exportCategoryCsv(auditView, filters, cols);
   };
 
   const handleConfirmClearAll = () => {
+    if (!perms.clearData) {
+      setConfirmClearOpen(false);
+      setError('Only Admin can clear stored data.');
+      return;
+    }
     clearAllLocalData();
     setCols([]);
     setSelectedBookingId(null);
@@ -156,22 +482,50 @@ export default function App() {
     setRefreshTick((t) => t + 1);
   };
 
+  if (!currentUser) {
+    return <LoginView onAuthenticated={handleAuthenticated} />;
+  }
+
   const navItems: Array<{ id: PageView; label: string; count: number }> = [
-    { id: 'Dashboard', label: 'Dashboard', count: summary.navCounts.Dashboard },
-    ...VIEWS.map((v) => ({ id: v as PageView, label: v, count: summary.navCounts[v] })),
-    { id: 'Unmapped', label: 'Unmapped', count: summary.navCounts.Unmapped },
+    ...(perms.viewDashboard
+      ? [{ id: 'Dashboard' as PageView, label: 'Dashboard', count: summary.navCounts.Dashboard }]
+      : []),
+    ...VIEWS.filter((v) => canAccessView(v)).map((v) => ({
+      id: v as PageView,
+      label: v,
+      count: summary.navCounts[v],
+    })),
+    ...(perms.accessUnmapped
+      ? [{ id: 'Unmapped' as PageView, label: 'Unmapped', count: summary.navCounts.Unmapped }]
+      : []),
   ];
 
-  const kpis: Array<[string, string | number]> = [
-    ['Bookings in view', summary.kpis.totalBookings],
-    ['Cancelled bookings', summary.kpis.cancelledBookings],
-    ['Cancelled service value', formatINR(summary.kpis.cancelledValue)],
-    ['Audit completed', summary.kpis.auditCompleted],
-    ['Pending audit', summary.kpis.pendingAudit],
-    ['Partner cancellations', summary.kpis.partnerCount],
-    ['Customer cancellations', summary.kpis.customerCount],
-    ['Hoora cancellations', summary.kpis.hooraCount],
-    ['Unmapped cancellations', summary.kpis.unmappedCount],
+  const kpis: Array<{ label: string; value: string | number; targetView?: PageView }> = [
+    { label: 'Bookings in view', value: summary.kpis.totalBookings },
+    { label: 'Cancelled bookings', value: summary.kpis.cancelledBookings },
+    { label: 'Cancelled service value', value: formatINR(summary.kpis.cancelledValue) },
+    { label: 'Audit completed', value: summary.kpis.auditCompleted },
+    { label: 'Pending audit', value: summary.kpis.pendingAudit },
+    {
+      label: 'Partner cancellations',
+      value: summary.kpis.partnerCount,
+      targetView: perms.viewPartner ? 'Partner' : undefined,
+    },
+    {
+      label: 'Customer cancellations',
+      value: summary.kpis.customerCount,
+      targetView: perms.viewCustomer ? 'Customer' : undefined,
+    },
+    {
+      label: 'Hoora cancellations',
+      value: summary.kpis.hooraCount,
+      targetView: perms.viewHoora ? 'Hoora' : undefined,
+    },
+    {
+      label: 'Unmapped cancellations',
+      value: summary.kpis.unmappedCount,
+      targetView: perms.accessUnmapped ? 'Unmapped' : undefined,
+    },
   ];
 
   const startIndex = total === 0 ? 0 : (bookingsRes.page - 1) * pageSize + 1;
@@ -190,16 +544,12 @@ export default function App() {
           </small>
           <nav aria-label="Cancellation views" className="flex flex-wrap gap-1 min-[901px]:flex-col">
             {navItems.map((item) => {
-              const active = item.id === pageView;
+              const active = item.id === effectivePageView;
               return (
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => {
-                    setPageView(item.id);
-                    setPage(1);
-                    setSelectedBookingId(null);
-                  }}
+                  onClick={() => handleNavigate(item.id)}
                   className={`flex h-[40px] items-center justify-between gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors min-[901px]:w-full ${
                     active
                       ? 'bg-[#1677ff] font-medium text-white'
@@ -214,6 +564,42 @@ export default function App() {
               );
             })}
           </nav>
+
+          {(perms.manageDataSources || perms.manageUsers) && (
+            <div className="mt-5 space-y-1 border-t border-white/[0.1] pt-4">
+              <small className="mb-2 block px-3 text-[11px] font-medium tracking-wider text-white/[0.45]">
+                ADMINISTRATION
+              </small>
+              {perms.manageDataSources && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('DataSources')}
+                  className={`flex h-[40px] w-full items-center gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors ${
+                    isDataSourcesView
+                      ? 'bg-[#1677ff] font-medium text-white'
+                      : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Database className="h-4 w-4 shrink-0" />
+                  <span>Data Sources</span>
+                </button>
+              )}
+              {perms.manageUsers && (
+                <button
+                  type="button"
+                  onClick={() => handleNavigate('UserManagement')}
+                  className={`flex h-[40px] w-full items-center gap-2 whitespace-nowrap rounded-[8px] border-0 px-3 text-left text-[14px] transition-colors ${
+                    isUserManagementView
+                      ? 'bg-[#1677ff] font-medium text-white'
+                      : 'bg-transparent text-white/[0.65] hover:bg-white/[0.08] hover:text-white'
+                  }`}
+                >
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>User Management</span>
+                </button>
+              )}
+            </div>
+          )}
         </div>
       </aside>
 
@@ -222,32 +608,45 @@ export default function App() {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
               <p className="m-0 text-[12px] text-black/[0.45]">
-                Operations <span className="mx-1">/</span> {pageView}
+                Operations <span className="mx-1">/</span>{' '}
+                {isUserManagementView
+                  ? 'User Management'
+                  : isDataSourcesView
+                    ? 'Data Sources'
+                    : effectivePageView}
               </p>
               <h1 className="m-0 mt-1 text-[20px] font-semibold leading-snug text-black/[0.88]">
-                Booking cancellation audit
+                {isUserManagementView
+                  ? 'User management'
+                  : isDataSourcesView
+                    ? 'Data sources'
+                    : 'Booking cancellation audit'}
               </h1>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={() => setImportOpen(true)}
-                className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 text-[13px] font-medium text-white transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
-              >
-                <Upload className="h-4 w-4" />
-                Upload CSV / JSON
-              </button>
-              <button
-                type="button"
-                disabled={total === 0}
-                onClick={handleExportCsv}
-                className="ant-control inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-4 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                <Download className="h-4 w-4" />
-                Export CSV
-              </button>
-              {summary.navCounts.Dashboard > 0 && (
+              {!isAdminPanelView && perms.importData && (
+                <button
+                  type="button"
+                  onClick={() => setImportOpen(true)}
+                  className="inline-flex h-9 items-center gap-1.5 whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 text-[13px] font-medium text-white transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
+                >
+                  <Upload className="h-4 w-4" />
+                  Upload CSV / JSON
+                </button>
+              )}
+              {!isAdminPanelView && perms.exportCsv && (
+                <button
+                  type="button"
+                  disabled={total === 0}
+                  onClick={handleExportCsv}
+                  className="ant-control inline-flex h-9 items-center gap-1.5 whitespace-nowrap px-4 text-[13px] font-medium disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  <Download className="h-4 w-4" />
+                  Export CSV
+                </button>
+              )}
+              {!isAdminPanelView && perms.clearData && summary.navCounts.Dashboard > 0 && (
                 <button
                   type="button"
                   onClick={() => setConfirmClearOpen(true)}
@@ -258,6 +657,7 @@ export default function App() {
                   Clear
                 </button>
               )}
+              {perms.logout && <UserProfileMenu user={currentUser} onLogout={handleLogout} />}
             </div>
           </div>
         </header>
@@ -285,6 +685,29 @@ export default function App() {
             </div>
           )}
 
+          {isUserManagementView && perms.manageUsers ? (
+            <UserManagementView
+              currentUser={currentUser}
+              onCurrentUserUpdated={setCurrentUser}
+              onCurrentSessionInvalidated={handleLogout}
+            />
+          ) : isDataSourcesView && perms.manageDataSources ? (
+            <DataSourcesView
+              config={metabaseConfig}
+              syncing={syncingMetabase}
+              canConfigureUrl={perms.configureMetabaseUrl}
+              canConfigureMapping={perms.configureColumnMapping}
+              canManualSync={perms.manualSync}
+              canConfigureAutoSync={perms.configureAutoSync}
+              canImportFallback={perms.importData}
+              onSaveConfig={persistMetabaseConfig}
+              onSyncNow={handleMetabaseSync}
+              onDisconnect={handleDisconnectMetabase}
+              onOpenManualImport={() => setImportOpen(true)}
+            />
+          ) : (
+            <>
+          {(perms.applyFilters || perms.searchRecords) && (
           <section className="ant-card p-5">
             <div className="flex flex-wrap items-end gap-3">
               <label className="grid gap-1.5 text-[12px] font-medium text-black/[0.65]">
@@ -397,38 +820,59 @@ export default function App() {
               </button>
             </div>
           </section>
+          )}
 
-          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
-            {kpis.map(([label, value]) => (
-              <div key={label} className="ant-card px-6 py-5">
-                <div className="text-[13px] text-black/[0.45]">{label}</div>
-                <div className="mt-1.5 text-[28px] font-semibold leading-tight text-black/[0.88] tabular-nums">
-                  {value}
-                </div>
+          {perms.viewChartsAndKpis && (
+            <>
+              <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+                {kpis.map(({ label, value, targetView }) =>
+                  targetView ? (
+                    <button
+                      key={label}
+                      type="button"
+                      onClick={() => handleNavigate(targetView)}
+                      className={`ant-card px-6 py-5 text-left transition-colors hover:border-[#4096ff] ${
+                        effectivePageView === targetView ? 'border-[#1677ff] ring-1 ring-[#1677ff]/25' : ''
+                      }`}
+                    >
+                      <div className="text-[13px] text-black/[0.45]">{label}</div>
+                      <div className="mt-1.5 text-[28px] font-semibold leading-tight text-black/[0.88] tabular-nums">
+                        {value}
+                      </div>
+                    </button>
+                  ) : (
+                    <div key={label} className="ant-card px-6 py-5">
+                      <div className="text-[13px] text-black/[0.45]">{label}</div>
+                      <div className="mt-1.5 text-[28px] font-semibold leading-tight text-black/[0.88] tabular-nums">
+                        {value}
+                      </div>
+                    </div>
+                  ),
+                )}
               </div>
-            ))}
-          </div>
 
-          <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
-            <DistributionChart
-              title="Date-wise cancellations"
-              items={summary.charts.byDate}
-              activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
-              onSelect={(date) => updateFilter({ from: date, to: date })}
-            />
-            <DistributionChart
-              title="City-wise cancellations"
-              items={summary.charts.byCity}
-              activeValue={filters.city}
-              onSelect={(city) => updateFilter({ city })}
-            />
-            <DistributionChart
-              title="Service-wise cancellations"
-              items={summary.charts.byService}
-              activeValue={filters.service}
-              onSelect={(service) => updateFilter({ service })}
-            />
-          </div>
+              <div className="grid grid-cols-1 gap-4 min-[551px]:grid-cols-2 min-[901px]:grid-cols-3">
+                <DistributionChart
+                  title="Date-wise cancellations"
+                  items={summary.charts.byDate}
+                  activeValue={filters.from && filters.from === filters.to ? filters.from : ''}
+                  onSelect={(date) => updateFilter({ from: date, to: date })}
+                />
+                <DistributionChart
+                  title="City-wise cancellations"
+                  items={summary.charts.byCity}
+                  activeValue={filters.city}
+                  onSelect={(city) => updateFilter({ city })}
+                />
+                <DistributionChart
+                  title="Service-wise cancellations"
+                  items={summary.charts.byService}
+                  activeValue={filters.service}
+                  onSelect={(service) => updateFilter({ service })}
+                />
+              </div>
+            </>
+          )}
 
           <section className="ant-card overflow-hidden">
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#f0f0f0] px-5 py-3.5">
@@ -443,16 +887,18 @@ export default function App() {
                     : ` · ${summary.reconciliation.overlapCount} overlap`}
                 </small>
               </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setEditingCol(null);
-                  setCustomColOpen(true);
-                }}
-                className="whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 py-1.5 text-[13px] font-medium text-white shadow-[0_2px_0_rgba(5,145,255,0.1)] transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
-              >
-                + Custom column
-              </button>
+              {perms.createCustomColumns && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingCol(null);
+                    setCustomColOpen(true);
+                  }}
+                  className="whitespace-nowrap rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-4 py-1.5 text-[13px] font-medium text-white shadow-[0_2px_0_rgba(5,145,255,0.1)] transition-colors hover:border-[#4096ff] hover:bg-[#4096ff]"
+                >
+                  + Custom column
+                </button>
+              )}
             </div>
 
             {summary.navCounts.Dashboard === 0 ? (
@@ -462,32 +908,48 @@ export default function App() {
                   No booking data loaded yet
                 </p>
                 <p className="mt-1 max-w-md text-[13px] text-black/[0.45]">
-                  Upload a Metabase CSV or JSON export to view KPIs, charts, and audit cancellation records directly in your browser.
+                  {perms.importData
+                    ? 'Upload a Metabase CSV or JSON export to view KPIs, charts, and audit cancellation records directly in your browser.'
+                    : 'An Admin needs to upload a Metabase CSV or JSON export before records appear here.'}
                 </p>
-                <button
-                  type="button"
-                  onClick={() => setImportOpen(true)}
-                  className="mt-4 h-9 rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-5 text-[13px] font-medium text-white hover:border-[#4096ff] hover:bg-[#4096ff]"
-                >
-                  Upload CSV / JSON
-                </button>
+                {perms.importData && (
+                  <button
+                    type="button"
+                    onClick={() => setImportOpen(true)}
+                    className="mt-4 h-9 rounded-[6px] border border-[#1677ff] bg-[#1677ff] px-5 text-[13px] font-medium text-white hover:border-[#4096ff] hover:bg-[#4096ff]"
+                  >
+                    Upload CSV / JSON
+                  </button>
+                )}
               </div>
             ) : (
               <>
                 <AuditTable
                   rows={rows}
-                  view={pageView}
+                  view={auditView}
                   customCols={cols}
-                  isAdmin={true}
+                  canEditColumnConfig={perms.editColumnConfig}
+                  canDeleteCustomColumns={perms.deleteCustomColumns}
+                  canUpdateAuditStatus={perms.updateAuditStatus}
+                  canEditAuditRemarks={perms.editAuditRemarks}
+                  canEditCustomColumnValues={perms.editCustomColumnValues}
+                  canViewRecordDetails={perms.viewRecordDetails}
                   loading={false}
                   savingIds={{}}
                   onUpdateAudit={handleUpdateAudit}
                   onRequestEditColumn={(col) => {
+                    if (!perms.editColumnConfig) return;
                     setEditingCol(col);
                     setCustomColOpen(true);
                   }}
-                  onRequestDeleteColumn={setPendingDeleteCol}
-                  onSelectRow={(row) => setSelectedBookingId(row.bookingId)}
+                  onRequestDeleteColumn={(col) => {
+                    if (!perms.deleteCustomColumns) return;
+                    setPendingDeleteCol(col);
+                  }}
+                  onSelectRow={(row) => {
+                    if (!perms.viewRecordDetails) return;
+                    setSelectedBookingId(row.bookingId);
+                  }}
                   onResetFilters={handleResetFilters}
                 />
 
@@ -539,56 +1001,71 @@ export default function App() {
               </>
             )}
           </section>
+            </>
+          )}
         </main>
       </div>
 
-      <ImportModal
-        open={importOpen}
-        onClose={() => setImportOpen(false)}
-        onImported={handleImported}
-      />
+      {perms.importData && (
+        <ImportModal
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          onImported={handleImported}
+        />
+      )}
 
-      <CustomColumnModal
-        open={customColOpen}
-        editingColumn={editingCol}
-        onClose={() => {
-          setCustomColOpen(false);
-          setEditingCol(null);
-        }}
-        onSave={handleSaveColumn}
-      />
+      {(perms.createCustomColumns || perms.editColumnConfig) && (
+        <CustomColumnModal
+          open={customColOpen}
+          editingColumn={perms.editColumnConfig ? editingCol : null}
+          onClose={() => {
+            setCustomColOpen(false);
+            setEditingCol(null);
+          }}
+          onSave={handleSaveColumn}
+        />
+      )}
 
-      <ConfirmDialog
-        open={Boolean(pendingDeleteCol)}
-        title="Delete this custom column?"
-        description={
-          pendingDeleteCol
-            ? `Remove "${pendingDeleteCol.name}" and its stored values from this browser.`
-            : ''
-        }
-        confirmLabel="Delete column"
-        onConfirm={handleConfirmDeleteColumn}
-        onCancel={() => setPendingDeleteCol(null)}
-      />
+      {perms.deleteCustomColumns && (
+        <ConfirmDialog
+          open={Boolean(pendingDeleteCol)}
+          title="Delete this custom column?"
+          description={
+            pendingDeleteCol
+              ? `Remove "${pendingDeleteCol.name}" and its stored values from this browser.`
+              : ''
+          }
+          confirmLabel="Delete column"
+          onConfirm={handleConfirmDeleteColumn}
+          onCancel={() => setPendingDeleteCol(null)}
+        />
+      )}
 
-      <ConfirmDialog
-        open={confirmClearOpen}
-        title="Clear all stored audit data?"
-        description="This deletes all uploaded bookings, custom columns, audit remarks, and history from this browser. Export a CSV copy first if you want a backup."
-        confirmLabel="Clear all data"
-        onConfirm={handleConfirmClearAll}
-        onCancel={() => setConfirmClearOpen(false)}
-      />
+      {perms.clearData && (
+        <ConfirmDialog
+          open={confirmClearOpen}
+          title="Clear all stored audit data?"
+          description="This deletes all uploaded bookings, custom columns, audit remarks, and history from this browser. Export a CSV copy first if you want a backup."
+          confirmLabel="Clear all data"
+          onConfirm={handleConfirmClearAll}
+          onCancel={() => setConfirmClearOpen(false)}
+        />
+      )}
 
-      <RecordDetailDrawer
-        row={selectedRow}
-        view={pageView}
-        customCols={cols}
-        isAdmin={true}
-        onClose={() => setSelectedBookingId(null)}
-        onUpdateAudit={handleUpdateAudit}
-        onClassificationUpdated={() => setRefreshTick((t) => t + 1)}
-      />
+      {perms.viewRecordDetails && (
+        <RecordDetailDrawer
+          row={selectedRow}
+          view={auditView}
+          customCols={cols}
+          canOverrideClassification={perms.overrideClassification}
+          canUpdateAuditStatus={perms.updateAuditStatus}
+          canEditAuditRemarks={perms.editAuditRemarks}
+          canEditCustomColumnValues={perms.editCustomColumnValues}
+          onClose={() => setSelectedBookingId(null)}
+          onUpdateAudit={handleUpdateAudit}
+          onClassificationUpdated={() => setRefreshTick((t) => t + 1)}
+        />
+      )}
     </div>
   );
 }

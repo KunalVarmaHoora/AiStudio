@@ -19,7 +19,10 @@ interface RecordDetailDrawerProps {
   row: BookingRecord | null;
   view: 'Dashboard' | AuditView | 'Unmapped';
   customCols: CustomColumn[];
-  isAdmin: boolean;
+  canOverrideClassification: boolean;
+  canUpdateAuditStatus: boolean;
+  canEditAuditRemarks: boolean;
+  canEditCustomColumnValues: boolean;
   onClose: () => void;
   onUpdateAudit: (bookingId: string, patch: AuditPatch) => Promise<boolean>;
   onClassificationUpdated: () => void;
@@ -37,7 +40,10 @@ export function RecordDetailDrawer({
   row,
   view,
   customCols,
-  isAdmin,
+  canOverrideClassification,
+  canUpdateAuditStatus,
+  canEditAuditRemarks,
+  canEditCustomColumnValues,
   onClose,
   onUpdateAudit,
   onClassificationUpdated,
@@ -154,7 +160,7 @@ export function RecordDetailDrawer({
   };
 
   const handleSaveClassification = async () => {
-    if (!isAdmin) return;
+    if (!canOverrideClassification) return;
     setSavingOverride(true);
     setSaveMessage(null);
     try {
@@ -268,8 +274,9 @@ export function RecordDetailDrawer({
                 Audit status
                 <select
                   value={auditStatus}
+                  disabled={!canUpdateAuditStatus}
                   onChange={(e) => setAuditStatus(e.target.value)}
-                  className="ant-control h-9 px-3 text-sm font-normal"
+                  className="ant-control h-9 px-3 text-sm font-normal disabled:opacity-60"
                 >
                   {AUDIT_STATUSES.map((status) => (
                     <option key={status} value={status}>
@@ -283,10 +290,11 @@ export function RecordDetailDrawer({
                 Audit remarks
                 <textarea
                   value={auditRemarks}
+                  disabled={!canEditAuditRemarks}
                   onChange={(e) => setAuditRemarks(e.target.value)}
                   placeholder="Add audit remarks"
                   rows={2}
-                  className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:shadow-[0_0_0_2px_rgba(5,145,255,0.12)] focus:outline-none"
+                  className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:shadow-[0_0_0_2px_rgba(5,145,255,0.12)] focus:outline-none disabled:opacity-60"
                 />
               </label>
 
@@ -303,6 +311,7 @@ export function RecordDetailDrawer({
                       <input
                         type="checkbox"
                         checked={currentVal === 'true'}
+                        disabled={!canEditCustomColumnValues}
                         onChange={(e) =>
                           setCustomDraft((prev) => ({
                             ...prev,
@@ -320,10 +329,11 @@ export function RecordDetailDrawer({
                     {col.columnType === 'dropdown' && opts.length > 0 ? (
                       <select
                         value={currentVal}
+                        disabled={!canEditCustomColumnValues}
                         onChange={(e) =>
                           setCustomDraft((prev) => ({ ...prev, [col.key]: e.target.value }))
                         }
-                        className="ant-control h-9 px-3 text-sm font-normal"
+                        className="ant-control h-9 px-3 text-sm font-normal disabled:opacity-60"
                       >
                         <option value="">Select option</option>
                         {opts.map((opt) => (
@@ -335,12 +345,13 @@ export function RecordDetailDrawer({
                     ) : col.columnType === 'long_text' ? (
                       <textarea
                         value={currentVal}
+                        disabled={!canEditCustomColumnValues}
                         rows={2}
                         onChange={(e) =>
                           setCustomDraft((prev) => ({ ...prev, [col.key]: e.target.value }))
                         }
                         placeholder={`Add ${col.name}`}
-                        className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:outline-none"
+                        className="w-full resize-y rounded-[6px] border border-[#d9d9d9] bg-white px-3 py-2 text-sm font-normal text-black/[0.88] transition-colors hover:border-[#4096ff] focus:border-[#1677ff] focus:outline-none disabled:opacity-60"
                       />
                     ) : (
                       <input
@@ -353,11 +364,12 @@ export function RecordDetailDrawer({
                         }
                         step={col.columnType === 'number' ? 'any' : undefined}
                         value={currentVal}
+                        disabled={!canEditCustomColumnValues}
                         onChange={(e) =>
                           setCustomDraft((prev) => ({ ...prev, [col.key]: e.target.value }))
                         }
                         placeholder={`Add ${col.name}`}
-                        className="ant-control h-9 px-3 text-sm font-normal"
+                        className="ant-control h-9 px-3 text-sm font-normal disabled:opacity-60"
                       />
                     )}
                   </label>
@@ -424,7 +436,7 @@ export function RecordDetailDrawer({
               </div>
             </dl>
 
-            {isAdmin && (
+            {canOverrideClassification && (
               <div className="mt-3 rounded-[6px] border border-[#f0f0f0] bg-[#fafafa] p-3.5">
                 <div className="text-xs font-semibold text-black/[0.82]">
                   Admin classification verification

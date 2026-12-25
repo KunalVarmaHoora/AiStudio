@@ -6,9 +6,11 @@ import type {
   BookingRecord,
   BookingsResponse,
   CancellationCategory,
+  ColumnMapping,
   CustomColumn,
   CustomColumnScope,
   CustomColumnType,
+  MappingTargetKey,
   PageView,
   SummaryResponse,
 } from '../types/audit';
@@ -121,7 +123,22 @@ function readJsonStorage<T>(key: string, fallback: T): T {
 }
 
 function writeJsonStorage(key: string, value: unknown): void {
-  localStorage.setItem(key, JSON.stringify(value));
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch (err: unknown) {
+    const isQuota =
+      err instanceof DOMException &&
+      (err.name === 'QuotaExceededError' ||
+        err.name === 'NS_ERROR_DOM_QUOTA_REACHED' ||
+        err.code === 22 ||
+        err.code === 1014);
+    if (isQuota) {
+      throw new Error(
+        'Browser storage quota exceeded. Existing records were preserved safely and the import was stopped. Export a CSV backup before clearing old records.',
+      );
+    }
+    throw err instanceof Error ? err : new Error('Unable to save data to browser storage.');
+  }
 }
 
 export function loadBookings(): BookingRecord[] {
@@ -206,16 +223,32 @@ export function parseCsvMatrix(text: string): string[][] {
   return rows;
 }
 
-function parseDatasetObjects(rawText: string, formatHint: 'csv' | 'json'): Record<string, string>[] {
+function flattenRecord(obj: Record<string, unknown>, prefix = '', out: Record<string, string> = {}): Record<string, string> {
+  for (const [k, v] of Object.entries(obj)) {
+    const path = prefix ? `${prefix}.${k}` : k;
+    if (v === null || v === undefined) {
+      out[path] = '';
+    } else if (Array.isArray(v)) {
+      out[path] = v.length === 0 ? '[]' : JSON.stringify(v);
+    } else if (typeof v === 'object') {
+      flattenRecord(v as Record<string, unknown>, path, out);
+    } else {
+      out[path] = String(v);
+    }
+  }
+  return out;
+}
+
+export function parseDatasetObjects(rawText: string, formatHint: 'csv' | 'json'): Record<string, string>[] {
   const trimmed = rawText.trim();
-  if (!trimmed) throw new Error('The uploaded file is empty.');
+  if (!trimmed) return [];
 
   if (formatHint === 'json' || trimmed.startsWith('{') || trimmed.startsWith('[')) {
     const parsed = JSON.parse(trimmed) as unknown;
     if (Array.isArray(parsed)) {
       return parsed
         .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
-        .map((obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)])));
+        .map((obj) => flattenRecord(obj));
     }
     if (parsed && typeof parsed === 'object') {
       const p = parsed as Record<string, unknown>;
@@ -225,32 +258,54 @@ function parseDatasetObjects(rawText: string, formatHint: 'csv' | 'json'): Recor
           const co = c as Record<string, unknown>;
           return String(co.display_name || co.name || '');
         });
-        return (dataObj.rows as unknown[][]).map((arr) =>
-          Object.fromEntries(headers.map((h, idx) => [h, arr[idx] === null || arr[idx] === undefined ? '' : typeof arr[idx] === 'object' ? JSON.stringify(arr[idx]) : String(arr[idx])])),
-        );
+        return (dataObj.rows as unknown[][]).map((arr) => {
+          const obj: Record<string, unknown> = {};
+          headers.forEach((h, idx) => {
+            obj[h] = arr[idx];
+          });
+          return flattenRecord(obj);
+        });
       }
       const list = Array.isArray(p.rows) ? p.rows : Array.isArray(p.results) ? p.results : null;
       if (list) {
         return list
           .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object' && !Array.isArray(item))
-          .map((obj) => Object.fromEntries(Object.entries(obj).map(([k, v]) => [k, v === null || v === undefined ? '' : typeof v === 'object' ? JSON.stringify(v) : String(v)])));
+          .map((obj) => flattenRecord(obj));
       }
     }
     throw new Error('Unsupported JSON structure. Provide an array of rows or a Metabase JSON export.');
   }
 
   const matrix = parseCsvMatrix(rawText);
-  if (matrix.length < 2) throw new Error('CSV must include a header row and at least one data row.');
+  if (matrix.length === 0) return [];
+  if (matrix.length === 1) return [];
   const headers = matrix[0].map((h) => h.trim());
   return matrix.slice(1).map((cells) => Object.fromEntries(headers.map((h, idx) => [h, cells[idx] ?? ''])));
 }
 
-function pick(normMap: Map<string, string>, aliases: string[]): string {
+function pick(
+  rawObj: Record<string, string>,
+  normMap: Map<string, string>,
+  aliases: string[],
+  mappedField?: string,
+): string {
+  if (mappedField && Object.prototype.hasOwnProperty.call(rawObj, mappedField)) {
+    const mappedVal = rawObj[mappedField];
+    if (mappedVal !== undefined && mappedVal !== '') return mappedVal.trim();
+  }
   for (const a of aliases) {
     const val = normMap.get(normKey(a));
     if (val !== undefined && val !== '') return val.trim();
   }
   return '';
+}
+
+function normalizeBookingId(raw: string): string {
+  return raw.trim().replace(/\s+/g, ' ');
+}
+
+function bookingIdMatchKey(id: string): string {
+  return normalizeBookingId(id).toLowerCase();
 }
 
 function classifyFromRow(fields: {
@@ -370,15 +425,237 @@ export interface ImportResult {
   updated: number;
   skipped: number;
   duplicatesInBatch: number;
+  conflicts: number;
+  emptyResponse: boolean;
 }
 
-export function importDatasetText(rawText: string, fileName: string): ImportResult {
-  const formatHint: 'csv' | 'json' = fileName.toLowerCase().endsWith('.json') ? 'json' : 'csv';
-  const objects = parseDatasetObjects(rawText, formatHint);
+const KNOWN_SOURCE_FIELD_ALIASES: Record<MappingTargetKey, string[]> = {
+  bookingId: ['BookingId', 'Booking ID', 'booking_id', 'booking-id', 'id', 'Order ID'],
+  createdDate: ['booking created date', 'Created At', 'created_at', 'createdAt', 'created_date', 'bookingCreatedDate'],
+  bookingType: ['Booking type Package', 'Booking Type', 'booking_type', 'package_type'],
+  bookingTime: ['booking time', 'Scheduled Service Date', 'Service Date & Time', 'booking_time', 'slot_time'],
+  timelogCreatedAt: ['Timelogs: CreatedAt', 'Timelogs CreatedAt', 'Original Created At', 'timelog_created_at'],
+  medium: ['booking Medium', 'Booking Medium', 'Medium', 'medium'],
+  status: ['booking status', 'Booking Status', 'status'],
+  customerId: ['Customer ID', 'customer_id', 'customerId'],
+  customerName: ['Customer Name', 'customer_name', 'customerName'],
+  customerNumber: ['Customer Number', 'customer_number', 'customerNumber', 'phone'],
+  partnerId: ['Partner ID', 'partner_id', 'partnerId'],
+  partnerName: ['Partner Name', 'partner_name', 'partnerName'],
+  city: ['city', 'City'],
+  quadrantName: ['quadrant name', 'Quadrant', 'quadrant_name', 'zone'],
+  serviceName: ['service name', 'Service Name', 'service_name', 'service'],
+  serviceAmount: ['service amount', 'Service Amount', 'amount', 'price'],
+  rescheduled: ['Rescheduled', 'rescheduled', 'is_rescheduled'],
+  partnerSource: ['cancelNotes partner source', 'cancelNotes.partner.source', 'partner_source', 'Partner Source'],
+  partnerNote: ['cancelNotes partner note', 'cancelNotes.partner.note', 'partner_note', 'Partner Note'],
+  partnerComment: ['cancelNotes partner comment', 'cancelNotes.partner.comment', 'partner_comment', 'Partner Comment'],
+  partnerCreatedBy: ['cancelNotes partner createdBy', 'cancelNotes.partner.createdBy', 'partner_created_by'],
+  partnerCreatedAt: ['cancelNotes partner createdAt', 'cancelNotes.partner.createdAt', 'partner_created_at'],
+  partnerEvidence: ['cancelNotes partner evidence', 'cancelNotes.partner.evidence', 'partner_evidence'],
+  customerSource: ['cancelNotes customer source', 'cancelNotes.customer.source', 'customer_source', 'Customer Source'],
+  customerNote: ['cancelNotes customer note', 'cancelNotes.customer.note', 'customer_note', 'Customer Note'],
+  customerComment: ['cancelNotes customer comment', 'cancelNotes.customer.comment', 'customer_comment', 'Customer Comment'],
+  customerCreatedBy: ['cancelNotes customer createdBy', 'cancelNotes.customer.createdBy', 'customer_created_by'],
+  customerCreatedAt: ['cancelNotes customer createdAt', 'cancelNotes.customer.createdAt', 'customer_created_at'],
+  hooraSource: ['cancelNotes hoora source', 'cancelNotes.hoora.source', 'hoora_source', 'Hoora Source'],
+  hooraNote: ['cancelNotes hoora note', 'cancelNotes.hoora.note', 'hoora_note', 'Hoora Note'],
+  hooraComment: ['cancelNotes hoora comment', 'cancelNotes.hoora.comment', 'hoora_comment', 'Hoora Comment'],
+  hooraCreatedBy: ['cancelNotes hoora createdBy', 'cancelNotes.hoora.createdBy', 'hoora_created_by'],
+  hooraCreatedAt: ['cancelNotes hoora createdAt', 'cancelNotes.hoora.createdAt', 'hoora_created_at'],
+  cancellationSource: ['cancellation source', 'cancellation_source', 'cancel source', 'source'],
+  cancellationReason: ['cancellation reason', 'cancellation_reason', 'cancel reason', 'reason'],
+  cancellationComment: ['cancellation comment', 'cancellation_comment', 'cancel comment'],
+  cancelledBy: ['cancelled by', 'cancelled_by'],
+  cancelledAt: ['cancelled at', 'cancelled_at'],
+};
+
+function buildMappedBooking(
+  rawObj: Record<string, string>,
+  mapping: ColumnMapping | undefined,
+  prev: BookingRecord | undefined,
+  nowIso: string,
+  nowIst: string,
+): BookingRecord | null {
+  const normMap = new Map<string, string>();
+  for (const [k, v] of Object.entries(rawObj)) {
+    normMap.set(normKey(k), String(v ?? ''));
+  }
+
+  const get = (target: MappingTargetKey): string =>
+    pick(rawObj, normMap, KNOWN_SOURCE_FIELD_ALIASES[target], mapping?.[target]);
+
+  const rawBookingId = get('bookingId');
+  const bookingId = normalizeBookingId(rawBookingId);
+  if (!bookingId) return null;
+
+  const keepExisting = (incoming: string, existing?: string): string =>
+    incoming !== '' ? incoming : existing ?? '';
+
+  const createdDateRaw = keepExisting(get('createdDate'), prev?.createdDate);
+  const createdParsed = parseTimestamp(createdDateRaw);
+  const bookingTimeRaw = keepExisting(get('bookingTime'), prev?.bookingTime);
+  const bookingTimeParsed = parseTimestamp(bookingTimeRaw);
+  const timelogRaw = keepExisting(get('timelogCreatedAt'), prev?.timelogCreatedAt);
+  const timelogParsed = parseTimestamp(timelogRaw);
+  const status = keepExisting(get('status'), prev?.status);
+  const serviceAmountRaw = keepExisting(get('serviceAmount'), prev?.serviceAmount);
+  const serviceAmountNum = formatAmountString(serviceAmountRaw);
+
+  const partnerSource = keepExisting(get('partnerSource'), prev?.partnerSource);
+  const partnerNote = keepExisting(get('partnerNote'), prev?.partnerNote);
+  const partnerComment = keepExisting(get('partnerComment'), prev?.partnerComment);
+  const partnerCreatedBy = keepExisting(get('partnerCreatedBy'), prev?.partnerCreatedBy);
+  const partnerCreatedAt = keepExisting(get('partnerCreatedAt'), prev?.partnerCreatedAt);
+  const partnerEvidence = keepExisting(get('partnerEvidence'), prev?.partnerEvidence);
+
+  const customerSource = keepExisting(get('customerSource'), prev?.customerSource);
+  const customerNote = keepExisting(get('customerNote'), prev?.customerNote);
+  const customerComment = keepExisting(get('customerComment'), prev?.customerComment);
+  const customerCreatedBy = keepExisting(get('customerCreatedBy'), prev?.customerCreatedBy);
+  const customerCreatedAt = keepExisting(get('customerCreatedAt'), prev?.customerCreatedAt);
+
+  const hooraSource = keepExisting(get('hooraSource'), prev?.hooraSource);
+  const hooraNote = keepExisting(get('hooraNote'), prev?.hooraNote);
+  const hooraComment = keepExisting(get('hooraComment'), prev?.hooraComment);
+  const hooraCreatedBy = keepExisting(get('hooraCreatedBy'), prev?.hooraCreatedBy);
+  const hooraCreatedAt = keepExisting(get('hooraCreatedAt'), prev?.hooraCreatedAt);
+
+  const flatSource = get('cancellationSource');
+  const flatReason = get('cancellationReason');
+  const flatComment = get('cancellationComment');
+  const flatCancelledBy = get('cancelledBy');
+  const flatCancelledAt = get('cancelledAt');
+
+  const cls = classifyFromRow({
+    partnerSource, partnerNote, partnerComment, partnerCreatedBy, partnerCreatedAt,
+    customerSource, customerNote, customerComment, customerCreatedBy, customerCreatedAt,
+    hooraSource, hooraNote, hooraComment, hooraCreatedBy, hooraCreatedAt,
+    flatSource, flatReason, flatComment, flatCancelledBy, flatCancelledAt,
+  });
+
+  // Preserve all unrecognized extra source fields without losing prior ones
+  const mappedNormKeys = new Set<string>();
+  for (const key of Object.keys(KNOWN_SOURCE_FIELD_ALIASES) as MappingTargetKey[]) {
+    const mappedName = mapping?.[key];
+    if (mappedName) mappedNormKeys.add(normKey(mappedName));
+    for (const a of KNOWN_SOURCE_FIELD_ALIASES[key]) mappedNormKeys.add(normKey(a));
+  }
+  const extraFields: Record<string, string> = { ...(prev?.extraFields ?? {}) };
+  for (const [k, v] of Object.entries(rawObj)) {
+    const val = cleanCell(v);
+    if (!val) continue;
+    if (!mappedNormKeys.has(normKey(k))) {
+      extraFields[k] = val;
+    }
+  }
+
+  const isCancelled = status ? status.toLowerCase().includes('cancel') : true;
+  const effectiveCategory = prev?.classificationOverride || cls.cancellationCategory;
+
+  return {
+    bookingId: prev?.bookingId || bookingId,
+    bookingType: keepExisting(get('bookingType'), prev?.bookingType),
+    createdDate: createdDateRaw,
+    createdAtUtc: createdParsed.utcIso,
+    createdAtIst: createdParsed.istDisplay || createdDateRaw,
+    createdDateIst: createdParsed.istDate,
+    dateParseFlag: createdParsed.flag,
+    bookingTime: bookingTimeRaw,
+    bookingTimeIst: bookingTimeParsed.istDisplay || bookingTimeRaw,
+    timelogCreatedAt: timelogRaw,
+    timelogCreatedAtIst: timelogParsed.istDisplay || timelogRaw,
+    medium: keepExisting(get('medium'), prev?.medium),
+    status,
+    isCancelled,
+    customerId: keepExisting(get('customerId'), prev?.customerId),
+    customerName: keepExisting(get('customerName'), prev?.customerName),
+    customerNumber: keepExisting(get('customerNumber'), prev?.customerNumber),
+    partnerId: keepExisting(get('partnerId'), prev?.partnerId),
+    partnerName: keepExisting(get('partnerName'), prev?.partnerName),
+    city: keepExisting(get('city'), prev?.city),
+    quadrantName: keepExisting(get('quadrantName'), prev?.quadrantName),
+    serviceName: keepExisting(get('serviceName'), prev?.serviceName),
+    serviceAmount: serviceAmountRaw,
+    serviceAmountNum,
+    rescheduled: keepExisting(get('rescheduled'), prev?.rescheduled),
+    cancellationCategory: cls.cancellationCategory,
+    effectiveCategory,
+    // Protected audit-managed fields are NEVER overwritten by imports or syncs
+    classificationOverride: prev?.classificationOverride ?? '',
+    classificationOverrideReason: prev?.classificationOverrideReason ?? '',
+    classificationStatus: prev?.classificationOverride ? 'admin_override' : cls.classificationStatus,
+    classificationReason: cls.classificationReason,
+    cancellationSource: cls.cancellationSource,
+    cancellationReason: cls.cancellationReason,
+    cancellationComment: cls.cancellationComment,
+    cancelledBy: cls.cancelledBy,
+    cancelledAt: cls.cancelledAtRaw,
+    cancelledAtIst: cls.cancelledAtIst,
+    sourceNoteGroup: cls.sourceNoteGroup,
+    partnerNote, partnerComment, partnerCreatedBy, partnerCreatedAt, partnerSource, partnerEvidence,
+    customerNote, customerComment, customerCreatedAt, customerCreatedBy, customerSource,
+    hooraNote, hooraComment, hooraCreatedBy, hooraCreatedAt, hooraSource,
+    extraFields,
+    syncedAt: nowIso,
+    syncedAtIst: nowIst,
+    auditStatus: prev?.auditStatus ?? 'Not reviewed',
+    auditRemarks: prev?.auditRemarks ?? '',
+    customValues: prev?.customValues ?? {},
+    auditUpdatedAt: prev?.auditUpdatedAt ?? '',
+    auditUpdatedAtIst: prev?.auditUpdatedAtIst ?? '',
+    auditUpdatedBy: prev?.auditUpdatedBy,
+    auditVersion: prev?.auditVersion ?? 1,
+  };
+}
+
+function recordFreshnessEpoch(rec: BookingRecord): number {
+  const c = parseTimestamp(rec.cancelledAt).epochMs;
+  if (c !== null) return c;
+  const t = parseTimestamp(rec.timelogCreatedAt).epochMs;
+  if (t !== null) return t;
+  const cr = parseTimestamp(rec.createdDate).epochMs;
+  return cr ?? -Infinity;
+}
+
+export function previewIncomingRecords(
+  objects: Record<string, string>[],
+  mapping?: ColumnMapping,
+): BookingRecord[] {
+  const nowIso = new Date().toISOString();
+  const nowIst = formatIst(nowIso);
+  const out: BookingRecord[] = [];
+  for (const rawObj of objects.slice(0, 12)) {
+    const rec = buildMappedBooking(rawObj, mapping, undefined, nowIso, nowIst);
+    if (rec) out.push(rec);
+  }
+  return out;
+}
+
+export function mergeIncomingRecords(
+  objects: Record<string, string>[],
+  mapping?: ColumnMapping,
+): ImportResult {
+  // Never delete or overwrite existing records on an empty response
+  if (objects.length === 0) {
+    return {
+      fetched: 0,
+      inserted: 0,
+      updated: 0,
+      skipped: 0,
+      duplicatesInBatch: 0,
+      conflicts: 0,
+      emptyResponse: true,
+    };
+  }
 
   const existingRows = loadBookings();
-  const byId = new Map(existingRows.map((r) => [r.bookingId, r]));
-  const seenBatch = new Set<string>();
+  const byKey = new Map<string, BookingRecord>();
+  for (const r of existingRows) {
+    byKey.set(bookingIdMatchKey(r.bookingId), r);
+  }
+
+  const batchRecords = new Map<string, BookingRecord>();
   const nowIso = new Date().toISOString();
   const nowIst = formatIst(nowIso);
 
@@ -386,136 +663,133 @@ export function importDatasetText(rawText: string, fileName: string): ImportResu
   let updated = 0;
   let skipped = 0;
   let duplicatesInBatch = 0;
+  let conflicts = 0;
 
   for (const rawObj of objects) {
-    const normMap = new Map<string, string>();
-    for (const [k, v] of Object.entries(rawObj)) {
-      normMap.set(normKey(k), String(v ?? ''));
-    }
-
-    const bookingId = pick(normMap, ['BookingId', 'Booking ID', 'booking_id', 'id', 'Order ID']);
-    if (!bookingId) {
+    const candidate = buildMappedBooking(rawObj, mapping, undefined, nowIso, nowIst);
+    if (!candidate) {
       skipped++;
       continue;
     }
-    if (seenBatch.has(bookingId)) {
+
+    const matchKey = bookingIdMatchKey(candidate.bookingId);
+    const existingBatch = batchRecords.get(matchKey);
+    if (existingBatch) {
       duplicatesInBatch++;
+      const differs =
+        existingBatch.status !== candidate.status ||
+        existingBatch.cancellationSource !== candidate.cancellationSource ||
+        existingBatch.serviceAmount !== candidate.serviceAmount;
+      if (differs) {
+        conflicts++;
+        // Resolve duplicate only if incoming record has a strictly newer verified event timestamp
+        if (recordFreshnessEpoch(candidate) > recordFreshnessEpoch(existingBatch)) {
+          batchRecords.set(matchKey, candidate);
+        }
+      }
       continue;
     }
-    seenBatch.add(bookingId);
 
-    const createdDateRaw = pick(normMap, ['booking created date', 'Created At', 'created_at', 'created_date', 'Timelogs: CreatedAt']);
-    const createdParsed = parseTimestamp(createdDateRaw);
-    const bookingTimeRaw = pick(normMap, ['booking time', 'Service Date & Time', 'booking_time', 'slot_time']);
-    const bookingTimeParsed = parseTimestamp(bookingTimeRaw);
-    const timelogRaw = pick(normMap, ['Timelogs: CreatedAt', 'Original Created At', 'timelog_created_at']);
-    const timelogParsed = parseTimestamp(timelogRaw);
-    const status = pick(normMap, ['booking status', 'Booking Status', 'status']);
-    const serviceAmountRaw = pick(normMap, ['service amount', 'Service Amount', 'amount', 'price']);
-    const serviceAmountNum = formatAmountString(serviceAmountRaw);
-
-    const partnerSource = pick(normMap, ['cancelNotes partner source', 'partner_source', 'Partner Source']);
-    const partnerNote = pick(normMap, ['cancelNotes partner note', 'partner_note', 'Partner Note']);
-    const partnerComment = pick(normMap, ['cancelNotes partner comment', 'partner_comment', 'Partner Comment']);
-    const partnerCreatedBy = pick(normMap, ['cancelNotes partner createdBy', 'partner_created_by']);
-    const partnerCreatedAt = pick(normMap, ['cancelNotes partner createdAt', 'partner_created_at']);
-    const partnerEvidence = pick(normMap, ['cancelNotes partner evidence', 'partner_evidence']);
-
-    const customerSource = pick(normMap, ['cancelNotes customer source', 'customer_source', 'Customer Source']);
-    const customerNote = pick(normMap, ['cancelNotes customer note', 'customer_note', 'Customer Note']);
-    const customerComment = pick(normMap, ['cancelNotes customer comment', 'customer_comment', 'Customer Comment']);
-    const customerCreatedBy = pick(normMap, ['cancelNotes customer createdBy', 'customer_created_by']);
-    const customerCreatedAt = pick(normMap, ['cancelNotes customer createdAt', 'customer_created_at']);
-
-    const hooraSource = pick(normMap, ['cancelNotes hoora source', 'hoora_source', 'Hoora Source']);
-    const hooraNote = pick(normMap, ['cancelNotes hoora note', 'hoora_note', 'Hoora Note']);
-    const hooraComment = pick(normMap, ['cancelNotes hoora comment', 'hoora_comment', 'Hoora Comment']);
-    const hooraCreatedBy = pick(normMap, ['cancelNotes hoora createdBy', 'hoora_created_by']);
-    const hooraCreatedAt = pick(normMap, ['cancelNotes hoora createdAt', 'hoora_created_at']);
-
-    const flatSource = pick(normMap, ['cancellation source', 'cancellation_source', 'cancel source', 'source']);
-    const flatReason = pick(normMap, ['cancellation reason', 'cancellation_reason', 'cancel reason', 'reason']);
-    const flatComment = pick(normMap, ['cancellation comment', 'cancellation_comment', 'cancel comment']);
-    const flatCancelledBy = pick(normMap, ['cancelled by', 'cancelled_by']);
-    const flatCancelledAt = pick(normMap, ['cancelled at', 'cancelled_at']);
-
-    const cls = classifyFromRow({
-      partnerSource, partnerNote, partnerComment, partnerCreatedBy, partnerCreatedAt,
-      customerSource, customerNote, customerComment, customerCreatedBy, customerCreatedAt,
-      hooraSource, hooraNote, hooraComment, hooraCreatedBy, hooraCreatedAt,
-      flatSource, flatReason, flatComment, flatCancelledBy, flatCancelledAt,
-    });
-
-    const isCancelled = status ? status.toLowerCase().includes('cancel') : true;
-    const prev = byId.get(bookingId);
-    const effectiveCategory = prev?.classificationOverride || cls.cancellationCategory;
-
-    const record: BookingRecord = {
-      bookingId,
-      bookingType: pick(normMap, ['Booking type Package', 'Booking Type', 'booking_type']),
-      createdDate: createdDateRaw,
-      createdAtUtc: createdParsed.utcIso,
-      createdAtIst: createdParsed.istDisplay || createdDateRaw,
-      createdDateIst: createdParsed.istDate,
-      dateParseFlag: createdParsed.flag === 'invalid' ? 'invalid' : '',
-      bookingTime: bookingTimeRaw,
-      bookingTimeIst: bookingTimeParsed.istDisplay || bookingTimeRaw,
-      timelogCreatedAt: timelogRaw,
-      timelogCreatedAtIst: timelogParsed.istDisplay || timelogRaw,
-      medium: pick(normMap, ['booking Medium', 'Medium', 'medium']),
-      status,
-      isCancelled,
-      customerId: pick(normMap, ['Customer ID', 'customer_id']),
-      customerName: pick(normMap, ['Customer Name', 'customer_name']),
-      customerNumber: pick(normMap, ['Customer Number', 'customer_number', 'phone']),
-      partnerId: pick(normMap, ['Partner ID', 'partner_id']),
-      partnerName: pick(normMap, ['Partner Name', 'partner_name']),
-      city: pick(normMap, ['city', 'City']),
-      quadrantName: pick(normMap, ['quadrant name', 'Quadrant', 'quadrant_name']),
-      serviceName: pick(normMap, ['service name', 'Service Name', 'service_name']),
-      serviceAmount: serviceAmountRaw,
-      serviceAmountNum,
-      rescheduled: pick(normMap, ['Rescheduled', 'rescheduled']),
-      cancellationCategory: cls.cancellationCategory,
-      effectiveCategory,
-      classificationOverride: prev?.classificationOverride ?? '',
-      classificationOverrideReason: prev?.classificationOverrideReason ?? '',
-      classificationStatus: cls.classificationStatus,
-      classificationReason: cls.classificationReason,
-      cancellationSource: cls.cancellationSource,
-      cancellationReason: cls.cancellationReason,
-      cancellationComment: cls.cancellationComment,
-      cancelledBy: cls.cancelledBy,
-      cancelledAt: cls.cancelledAtRaw,
-      cancelledAtIst: cls.cancelledAtIst,
-      sourceNoteGroup: cls.sourceNoteGroup,
-      partnerNote, partnerComment, partnerCreatedBy, partnerCreatedAt, partnerSource, partnerEvidence,
-      customerNote, customerComment, customerCreatedAt, customerCreatedBy, customerSource,
-      hooraNote, hooraComment, hooraCreatedBy, hooraCreatedAt, hooraSource,
-      extraFields: prev?.extraFields ?? {},
-      syncedAt: nowIso,
-      syncedAtIst: nowIst,
-      // Preserve all existing audit decisions on re-upload
-      auditStatus: prev?.auditStatus ?? 'Not reviewed',
-      auditRemarks: prev?.auditRemarks ?? '',
-      customValues: prev?.customValues ?? {},
-      auditUpdatedAt: prev?.auditUpdatedAt ?? '',
-      auditUpdatedAtIst: prev?.auditUpdatedAtIst ?? '',
-      auditVersion: prev?.auditVersion ?? 1,
-    };
-
-    if (prev) updated++;
-    else inserted++;
-    byId.set(bookingId, record);
+    batchRecords.set(matchKey, candidate);
   }
 
-  saveBookings([...byId.values()]);
-  return { fetched: objects.length, inserted, updated, skipped, duplicatesInBatch };
+  for (const [matchKey, batchRec] of batchRecords.entries()) {
+    const prev = byKey.get(matchKey);
+    if (!prev) {
+      inserted++;
+      byKey.set(matchKey, batchRec);
+    } else {
+      const merged = buildMappedBooking(
+        {
+          BookingId: batchRec.bookingId,
+          'Booking type Package': batchRec.bookingType,
+          'booking created date': batchRec.createdDate,
+          'booking time': batchRec.bookingTime,
+          'Timelogs: CreatedAt': batchRec.timelogCreatedAt,
+          'booking Medium': batchRec.medium,
+          'booking status': batchRec.status,
+          'Customer ID': batchRec.customerId,
+          'Customer Name': batchRec.customerName,
+          'Customer Number': batchRec.customerNumber,
+          'Partner ID': batchRec.partnerId,
+          'Partner Name': batchRec.partnerName,
+          city: batchRec.city,
+          'quadrant name': batchRec.quadrantName,
+          'service name': batchRec.serviceName,
+          'service amount': batchRec.serviceAmount,
+          Rescheduled: batchRec.rescheduled,
+          'cancelNotes partner source': batchRec.partnerSource,
+          'cancelNotes partner note': batchRec.partnerNote,
+          'cancelNotes partner comment': batchRec.partnerComment,
+          'cancelNotes partner createdBy': batchRec.partnerCreatedBy,
+          'cancelNotes partner createdAt': batchRec.partnerCreatedAt,
+          'cancelNotes partner evidence': batchRec.partnerEvidence,
+          'cancelNotes customer source': batchRec.customerSource,
+          'cancelNotes customer note': batchRec.customerNote,
+          'cancelNotes customer comment': batchRec.customerComment,
+          'cancelNotes customer createdBy': batchRec.customerCreatedBy,
+          'cancelNotes customer createdAt': batchRec.customerCreatedAt,
+          'cancelNotes hoora source': batchRec.hooraSource,
+          'cancelNotes hoora note': batchRec.hooraNote,
+          'cancelNotes hoora comment': batchRec.hooraComment,
+          'cancelNotes hoora createdBy': batchRec.hooraCreatedBy,
+          'cancelNotes hoora createdAt': batchRec.hooraCreatedAt,
+          ...(batchRec.sourceNoteGroup === 'flat'
+            ? {
+                'cancellation source': batchRec.cancellationSource,
+                'cancellation reason': batchRec.cancellationReason,
+                'cancellation comment': batchRec.cancellationComment,
+                'cancelled by': batchRec.cancelledBy,
+                'cancelled at': batchRec.cancelledAt,
+              }
+            : {}),
+          ...batchRec.extraFields,
+        },
+        undefined,
+        prev,
+        nowIso,
+        nowIst,
+      );
+      if (merged) {
+        updated++;
+        byKey.set(matchKey, merged);
+      }
+    }
+  }
+
+  saveBookings([...byKey.values()]);
+  return {
+    fetched: objects.length,
+    inserted,
+    updated,
+    skipped,
+    duplicatesInBatch,
+    conflicts,
+    emptyResponse: false,
+  };
+}
+
+export function importDatasetText(
+  rawText: string,
+  fileName: string,
+  mapping?: ColumnMapping,
+): ImportResult {
+  if (!rawText.trim()) {
+    throw new Error('The uploaded file is empty.');
+  }
+  const formatHint: 'csv' | 'json' = fileName.toLowerCase().endsWith('.json') ? 'json' : 'csv';
+  const objects = parseDatasetObjects(rawText, formatHint);
+  return mergeIncomingRecords(objects, mapping);
 }
 
 export function updateBookingAudit(
   bookingId: string,
-  patch: { auditStatus?: string; auditRemarks?: string; customValues?: Record<string, string> },
+  patch: {
+    auditStatus?: string;
+    auditRemarks?: string;
+    customValues?: Record<string, string>;
+    updatedBy?: string;
+  },
 ): BookingRecord | null {
   const rows = loadBookings();
   const idx = rows.findIndex((r) => r.bookingId === bookingId);
@@ -529,17 +803,17 @@ export function updateBookingAudit(
   const hist: Array<Omit<AuditHistoryEntry, 'id' | 'createdAtIst'>> = [];
 
   if (nextStatus !== prev.auditStatus) {
-    hist.push({ bookingId, changedField: 'auditStatus', previousValue: prev.auditStatus, newValue: nextStatus, actionType: 'audit_status_update', createdAt: now });
+    hist.push({ bookingId, changedField: 'auditStatus', previousValue: prev.auditStatus, newValue: nextStatus, actionType: 'audit_status_update', createdAt: now, updatedBy: patch.updatedBy });
   }
   if (nextRemarks !== prev.auditRemarks) {
-    hist.push({ bookingId, changedField: 'auditRemarks', previousValue: prev.auditRemarks, newValue: nextRemarks, actionType: 'audit_remarks_update', createdAt: now });
+    hist.push({ bookingId, changedField: 'auditRemarks', previousValue: prev.auditRemarks, newValue: nextRemarks, actionType: 'audit_remarks_update', createdAt: now, updatedBy: patch.updatedBy });
   }
   if (patch.customValues) {
     const colMap = new Map(loadCustomColumns().map((c) => [c.key, c.name]));
     for (const [k, v] of Object.entries(patch.customValues)) {
       const oldV = prev.customValues?.[k] ?? '';
       if (oldV !== v) {
-        hist.push({ bookingId, changedField: `custom:${colMap.get(k) || k}`, previousValue: oldV, newValue: v, actionType: 'custom_value_update', createdAt: now });
+        hist.push({ bookingId, changedField: `custom:${colMap.get(k) || k}`, previousValue: oldV, newValue: v, actionType: 'custom_value_update', createdAt: now, updatedBy: patch.updatedBy });
       }
     }
   }
@@ -551,6 +825,7 @@ export function updateBookingAudit(
     customValues: nextCustom,
     auditUpdatedAt: now,
     auditUpdatedAtIst: formatIst(now),
+    auditUpdatedBy: patch.updatedBy ?? prev.auditUpdatedBy,
     auditVersion: (prev.auditVersion || 1) + 1,
   };
   rows[idx] = updated;

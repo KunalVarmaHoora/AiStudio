@@ -14,7 +14,12 @@ interface AuditTableProps {
   rows: BookingRecord[];
   view: 'Dashboard' | AuditView | 'Unmapped';
   customCols: CustomColumn[];
-  isAdmin: boolean;
+  canEditColumnConfig: boolean;
+  canDeleteCustomColumns: boolean;
+  canUpdateAuditStatus: boolean;
+  canEditAuditRemarks: boolean;
+  canEditCustomColumnValues: boolean;
+  canViewRecordDetails: boolean;
   loading: boolean;
   savingIds: Record<string, boolean>;
   onUpdateAudit: (bookingId: string, patch: AuditPatch) => Promise<boolean>;
@@ -52,6 +57,7 @@ function DeferredInput({
   ariaLabel,
   placeholder,
   className,
+  disabled = false,
   onCommit,
 }: {
   value: string;
@@ -59,6 +65,7 @@ function DeferredInput({
   ariaLabel: string;
   placeholder: string;
   className: string;
+  disabled?: boolean;
   onCommit: (next: string) => Promise<boolean>;
 }) {
   const [draft, setDraft] = useState(value);
@@ -70,7 +77,7 @@ function DeferredInput({
   }, [value]);
 
   const commit = async () => {
-    if (draft === value) return;
+    if (disabled || draft === value) return;
     const ok = await onCommit(draft);
     setFailed(!ok);
   };
@@ -80,6 +87,7 @@ function DeferredInput({
       type={inputType}
       step={inputType === 'number' ? 'any' : undefined}
       value={draft}
+      disabled={disabled}
       aria-label={ariaLabel}
       placeholder={placeholder}
       onChange={(e) => {
@@ -96,7 +104,7 @@ function DeferredInput({
           e.currentTarget.blur();
         }
       }}
-      className={`${className} ${failed ? 'border-[#ff4d4f] bg-[#fff2f0]' : ''}`}
+      className={`${className} disabled:opacity-60 ${failed ? 'border-[#ff4d4f] bg-[#fff2f0]' : ''}`}
     />
   );
 }
@@ -105,7 +113,12 @@ export function AuditTable({
   rows,
   view,
   customCols,
-  isAdmin,
+  canEditColumnConfig,
+  canDeleteCustomColumns,
+  canUpdateAuditStatus,
+  canEditAuditRemarks,
+  canEditCustomColumnValues,
+  canViewRecordDetails,
   loading,
   savingIds,
   onUpdateAudit,
@@ -174,26 +187,30 @@ export function AuditTable({
               >
                 <span className="inline-flex items-center gap-1.5">
                   <span>{col.name}</span>
-                  {isAdmin && (
+                  {(canEditColumnConfig || canDeleteCustomColumns) && (
                     <span className="inline-flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => onRequestEditColumn(col)}
-                        title="Edit column"
-                        aria-label={`Edit ${col.name} column`}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#d9d9d9] bg-white text-[11px] text-black/[0.55] hover:border-[#1677ff] hover:text-[#1677ff]"
-                      >
-                        <Pencil className="h-3 w-3" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => onRequestDeleteColumn(col)}
-                        title="Delete column"
-                        aria-label={`Delete ${col.name} column`}
-                        className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#d9d9d9] bg-white text-[11px] text-black/[0.55] hover:border-[#ff4d4f] hover:text-[#ff4d4f]"
-                      >
-                        <Trash2 className="h-3 w-3" />
-                      </button>
+                      {canEditColumnConfig && (
+                        <button
+                          type="button"
+                          onClick={() => onRequestEditColumn(col)}
+                          title="Edit column"
+                          aria-label={`Edit ${col.name} column`}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#d9d9d9] bg-white text-[11px] text-black/[0.55] hover:border-[#1677ff] hover:text-[#1677ff]"
+                        >
+                          <Pencil className="h-3 w-3" />
+                        </button>
+                      )}
+                      {canDeleteCustomColumns && (
+                        <button
+                          type="button"
+                          onClick={() => onRequestDeleteColumn(col)}
+                          title="Delete column"
+                          aria-label={`Delete ${col.name} column`}
+                          className="inline-flex h-5 w-5 items-center justify-center rounded-[4px] border border-[#d9d9d9] bg-white text-[11px] text-black/[0.55] hover:border-[#ff4d4f] hover:text-[#ff4d4f]"
+                        >
+                          <Trash2 className="h-3 w-3" />
+                        </button>
+                      )}
                     </span>
                   )}
                 </span>
@@ -219,14 +236,20 @@ export function AuditTable({
                         key={col.key}
                         className="min-w-[140px] border-b border-[#f0f0f0] px-4 py-3 align-top"
                       >
-                        <button
-                          type="button"
-                          onClick={() => onSelectRow(row)}
-                          className="max-w-[260px] break-all text-left font-mono text-[12px] font-medium text-[#1677ff] hover:text-[#4096ff] hover:underline"
-                          title="Click to inspect full record and audit history"
-                        >
-                          {val}
-                        </button>
+                        {canViewRecordDetails ? (
+                          <button
+                            type="button"
+                            onClick={() => onSelectRow(row)}
+                            className="max-w-[260px] break-all text-left font-mono text-[12px] font-medium text-[#1677ff] hover:text-[#4096ff] hover:underline"
+                            title="Click to inspect full record and audit history"
+                          >
+                            {val}
+                          </button>
+                        ) : (
+                          <span className="max-w-[260px] break-all font-mono text-[12px] font-medium text-black/[0.82]">
+                            {val}
+                          </span>
+                        )}
                         {row.dateParseFlag && (
                           <span className="mt-1 block text-[10px] font-medium text-[#cf1322]">
                             Invalid date flagged
@@ -261,7 +284,7 @@ export function AuditTable({
                   <div className="flex items-center gap-1.5">
                     <select
                       value={status}
-                      disabled={isSaving}
+                      disabled={isSaving || !canUpdateAuditStatus}
                       aria-label={`Audit status for ${id}`}
                       onChange={(e) =>
                         void onUpdateAudit(id, {
@@ -283,6 +306,7 @@ export function AuditTable({
                 <td className="min-w-[180px] border-b border-[#f0f0f0] px-4 py-3 align-top">
                   <DeferredInput
                     value={row.auditRemarks || ''}
+                    disabled={isSaving || !canEditAuditRemarks}
                     ariaLabel={`Audit remarks for ${id}`}
                     placeholder="Add audit remarks"
                     onCommit={(auditRemarks) =>
@@ -312,7 +336,7 @@ export function AuditTable({
                       {col.columnType === 'dropdown' && opts.length > 0 ? (
                         <select
                           value={val}
-                          disabled={isSaving}
+                          disabled={isSaving || !canEditCustomColumnValues}
                           aria-label={`${col.name} for ${id}`}
                           onChange={(e) =>
                             void onUpdateAudit(id, {
@@ -320,7 +344,7 @@ export function AuditTable({
                               expectedVersion: row.auditVersion,
                             })
                           }
-                          className="ant-control !h-8 w-full max-w-[170px] px-2 text-[12px]"
+                          className="ant-control !h-8 w-full max-w-[170px] px-2 text-[12px] disabled:opacity-60"
                         >
                           <option value="">Select</option>
                           {opts.map((opt) => (
@@ -334,7 +358,7 @@ export function AuditTable({
                           <input
                             type="checkbox"
                             checked={val === 'true'}
-                            disabled={isSaving}
+                            disabled={isSaving || !canEditCustomColumnValues}
                             aria-label={`${col.name} for ${id}`}
                             onChange={(e) =>
                               void onUpdateAudit(id, {
@@ -349,6 +373,7 @@ export function AuditTable({
                       ) : col.columnType === 'number' ? (
                         <DeferredInput
                           value={val}
+                          disabled={isSaving || !canEditCustomColumnValues}
                           inputType="number"
                           ariaLabel={`${col.name} for ${id}`}
                           placeholder={`Add ${col.name}`}
@@ -363,6 +388,7 @@ export function AuditTable({
                       ) : col.columnType === 'date' ? (
                         <DeferredInput
                           value={val}
+                          disabled={isSaving || !canEditCustomColumnValues}
                           inputType="date"
                           ariaLabel={`${col.name} for ${id}`}
                           placeholder=""
@@ -377,6 +403,7 @@ export function AuditTable({
                       ) : (
                         <DeferredInput
                           value={val}
+                          disabled={isSaving || !canEditCustomColumnValues}
                           ariaLabel={`${col.name} for ${id}`}
                           placeholder={`Add ${col.name}`}
                           onCommit={(next) =>

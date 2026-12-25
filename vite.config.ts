@@ -3,12 +3,38 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {fetchMetabaseSafely} from './netlify/functions/metabase-proxy.mjs';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'metabase-dev-proxy',
+        apply: 'serve',
+        configureServer(server) {
+          server.middlewares.use('/.netlify/functions/metabase-proxy', async (req, res) => {
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('X-Content-Type-Options', 'nosniff');
+            if (req.method !== 'GET') {
+              res.statusCode = 405;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.end(JSON.stringify({error: 'Method not allowed. Use GET.'}));
+              return;
+            }
+            const parsed = new URL(req.url || '/', 'http://127.0.0.1');
+            const targetUrl = parsed.searchParams.get('url') || '';
+            const result = await fetchMetabaseSafely(targetUrl);
+            res.statusCode = result.status;
+            res.setHeader('Content-Type', result.contentType);
+            if (result.resolvedFormat) {
+              res.setHeader('X-Metabase-Format', result.resolvedFormat);
+            }
+            res.end(result.body);
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
