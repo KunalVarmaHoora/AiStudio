@@ -31,6 +31,7 @@ import {
   emptySyncSummary,
   fetchMetabaseText,
   isCatchUpSyncDue,
+  isScheduledSyncDue,
   loadMetabaseConfig,
   saveMetabaseConfig,
 } from './lib/metabaseStore';
@@ -151,13 +152,19 @@ export default function App() {
   }, []);
 
   const handleMetabaseSync = useCallback(
-    async (overrideConfig?: MetabaseConfig) => {
-      if (!perms.manualSync && !overrideConfig) return;
-      if (!perms.manageDataSources) return;
-      if (syncInFlightRef.current) return;
+    async (
+      overrideConfig?: MetabaseConfig,
+    ): Promise<{ ok: boolean; error?: string; config?: MetabaseConfig }> => {
+      if (!perms.manualSync && !overrideConfig) return { ok: false, error: 'Not permitted.' };
+      if (!perms.manageDataSources) return { ok: false, error: 'Not permitted.' };
+      if (syncInFlightRef.current) {
+        return { ok: false, error: 'A synchronization is already in progress.' };
+      }
 
       const activeConfig = overrideConfig ?? loadMetabaseConfig();
-      if (!activeConfig.connected || !activeConfig.url) return;
+      if (!activeConfig.connected || !activeConfig.url) {
+        return { ok: false, error: 'No Metabase URL is connected.' };
+      }
 
       syncInFlightRef.current = true;
       setSyncingMetabase(true);
@@ -173,7 +180,7 @@ export default function App() {
         const nowIso = new Date().toISOString();
 
         if (objects.length === 0) {
-          persistMetabaseConfig({
+          const updatedConfig: MetabaseConfig = {
             ...activeConfig,
             format: fetched.format,
             fetchMode: fetched.fetchMode,
@@ -185,17 +192,18 @@ export default function App() {
             lastSyncStatus: 'success',
             lastSyncError: null,
             lastSyncSummary: emptySyncSummary(),
-          });
+          };
+          persistMetabaseConfig(updatedConfig);
           setNotice(
             'Metabase returned 0 records. All existing historical bookings and audit edits were preserved.',
           );
-          return;
+          return { ok: true, config: updatedConfig };
         }
 
         const detected = detectFieldsAndMapping(objects, activeConfig.mapping);
         const mergeRes = mergeIncomingRecords(objects, detected.mapping);
 
-        persistMetabaseConfig({
+        const updatedConfig: MetabaseConfig = {
           ...activeConfig,
           format: fetched.format,
           fetchMode: fetched.fetchMode,
@@ -213,12 +221,14 @@ export default function App() {
             missingRequired: detected.missingRequired,
             ambiguousFields: detected.ambiguousFields,
           },
-        });
+        };
+        persistMetabaseConfig(updatedConfig);
         setRefreshTick((t) => t + 1);
+        return { ok: true, config: updatedConfig };
       } catch (err: unknown) {
         const message =
           err instanceof Error ? err.message : 'Unable to synchronize data from Metabase.';
-        persistMetabaseConfig({
+        const failedConfig: MetabaseConfig = {
           ...activeConfig,
           lastSyncStatus: 'error',
           lastSyncError: message,
@@ -226,7 +236,9 @@ export default function App() {
             activeConfig.autoSyncEnabled && !activeConfig.syncPaused
               ? buildNextScheduledSyncIso()
               : null,
-        });
+        };
+        persistMetabaseConfig(failedConfig);
+        return { ok: false, error: message, config: failedConfig };
       } finally {
         syncInFlightRef.current = false;
         setSyncingMetabase(false);
@@ -261,12 +273,24 @@ export default function App() {
 
     const timer = setInterval(() => {
       const latest = loadMetabaseConfig();
-      if (isCatchUpSyncDue(latest)) {
+      if (isScheduledSyncDue(latest)) {
         void handleMetabaseSync(latest);
       }
     }, 60_000);
 
-    return () => clearInterval(timer);
+    const handleVisibility = () => {
+      if (document.visibilityState !== 'visible') return;
+      const latest = loadMetabaseConfig();
+      if (isScheduledSyncDue(latest)) {
+        void handleMetabaseSync(latest);
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     currentUser,
@@ -694,6 +718,7 @@ export default function App() {
           ) : isDataSourcesView && perms.manageDataSources ? (
             <DataSourcesView
               config={metabaseConfig}
+              totalRecords={summary.navCounts.Dashboard}
               syncing={syncingMetabase}
               canConfigureUrl={perms.configureMetabaseUrl}
               canConfigureMapping={perms.configureColumnMapping}

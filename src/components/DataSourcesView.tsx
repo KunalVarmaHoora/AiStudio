@@ -12,7 +12,7 @@ import {
   Unplug,
   Upload,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatAmountString, formatINR } from '../data/auditData';
 import { formatIstDateTime } from '../lib/dateUtils';
 import { parseDatasetObjects, previewIncomingRecords } from '../lib/localStore';
@@ -31,8 +31,15 @@ import type {
   MetabaseConfig,
 } from '../types/audit';
 
+interface SyncActionResult {
+  ok: boolean;
+  error?: string;
+  config?: MetabaseConfig;
+}
+
 interface DataSourcesViewProps {
   config: MetabaseConfig;
+  totalRecords: number;
   syncing: boolean;
   canConfigureUrl: boolean;
   canConfigureMapping: boolean;
@@ -40,7 +47,7 @@ interface DataSourcesViewProps {
   canConfigureAutoSync: boolean;
   canImportFallback: boolean;
   onSaveConfig: (next: MetabaseConfig) => void;
-  onSyncNow: (overrideConfig?: MetabaseConfig) => Promise<void>;
+  onSyncNow: (overrideConfig?: MetabaseConfig) => Promise<SyncActionResult>;
   onDisconnect: () => void;
   onOpenManualImport: () => void;
 }
@@ -99,6 +106,7 @@ function CategoryChip({ category }: { category: string }) {
 
 export function DataSourcesView({
   config,
+  totalRecords,
   syncing,
   canConfigureUrl,
   canConfigureMapping,
@@ -113,6 +121,7 @@ export function DataSourcesView({
   const [urlDraft, setUrlDraft] = useState(config.url || DEFAULT_METABASE_URL);
   const [editingUrl, setEditingUrl] = useState(!config.connected);
   const [testing, setTesting] = useState(false);
+  const [testedUrl, setTestedUrl] = useState<string | null>(null);
   const [localError, setLocalError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -129,6 +138,18 @@ export function DataSourcesView({
   );
   const [showAllDetected, setShowAllDetected] = useState(false);
   const [confirmDisconnect, setConfirmDisconnect] = useState(false);
+
+  // Keep detected fields and mapping preview synchronized when a background or manual sync completes
+  useEffect(() => {
+    if (previewRawRows.length > 0 && testedUrl !== config.url) return;
+    setDetectedFields(config.detectedFields);
+    setMappingDraft(config.mapping);
+    setDetectedFormat(config.format);
+    setDetectedFetchMode(config.fetchMode);
+    setMissingRequired(config.lastSyncSummary?.missingRequired ?? []);
+    setAmbiguousFields(config.lastSyncSummary?.ambiguousFields ?? []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [config.lastSyncAt, config.detectedFields, config.mapping, config.format, config.fetchMode]);
 
   const previewRows = useMemo<BookingRecord[]>(
     () => (previewRawRows.length > 0 ? previewIncomingRecords(previewRawRows, mappingDraft) : []),
@@ -180,8 +201,9 @@ export function DataSourcesView({
       setPreviewRawRows(objects.slice(0, 12));
       setDetectedFormat(fetched.format);
       setDetectedFetchMode(fetched.fetchMode);
+      setTestedUrl(check.url);
       setNotice(
-        `Connected (${fetched.fetchMode === 'direct' ? 'direct browser fetch' : 'Cloudflare Pages proxy'}): detected ${detected.detectedFields.length} fields across ${objects.length} records. Review the auto-mapping and save to sync.`,
+        `Connected (${fetched.fetchMode === 'direct' ? 'direct browser fetch' : 'Cloudflare Pages proxy'}): detected ${detected.detectedFields.length} fields across ${objects.length} records. Review the auto-mapping and click Save & Sync Now.`,
       );
     } catch (err: unknown) {
       setLocalError(err instanceof Error ? err.message : 'Unable to connect to Metabase URL.');
@@ -226,22 +248,43 @@ export function DataSourcesView({
       return;
     }
 
+    const urlChanged = check.url !== config.url;
+    const reuseDraftMapping = !urlChanged || testedUrl === check.url;
     const nextConfig: MetabaseConfig = {
       ...config,
       url: check.url,
-      format: detectedFormat || check.format,
+      format: reuseDraftMapping ? detectedFormat || check.format : check.format,
       connected: true,
-      mapping: mappingDraft,
-      detectedFields,
-      fetchMode: detectedFetchMode ?? config.fetchMode,
+      autoSyncEnabled: true,
+      syncPaused: false,
+      mapping: reuseDraftMapping ? mappingDraft : {},
+      detectedFields: reuseDraftMapping ? detectedFields : [],
+      fetchMode: reuseDraftMapping ? detectedFetchMode ?? config.fetchMode : null,
       lastSyncError: null,
     };
     onSaveConfig(nextConfig);
     setEditingUrl(false);
 
     if (triggerSync && canManualSync) {
-      await onSyncNow(nextConfig);
-      setNotice('Metabase configuration saved and synchronized.');
+      const result = await onSyncNow(nextConfig);
+      if (result.ok) {
+        const s = result.config?.lastSyncSummary;
+        if (result.config) {
+          setDetectedFields(result.config.detectedFields);
+          setMappingDraft(result.config.mapping);
+          setDetectedFormat(result.config.format);
+          setDetectedFetchMode(result.config.fetchMode);
+          setMissingRequired(s?.missingRequired ?? []);
+          setAmbiguousFields(s?.ambiguousFields ?? []);
+        }
+        setNotice(
+          s
+            ? `Saved and synchronized: ${s.inserted} new, ${s.updated} updated (${s.fetched} fetched). Auto-sync runs every 30 minutes while this app is open.`
+            : 'Metabase configuration saved and synchronized.',
+        );
+      } else {
+        setLocalError(result.error || 'Configuration saved, but synchronization failed.');
+      }
     } else {
       setNotice('Metabase URL and column mapping configuration saved.');
     }
@@ -295,7 +338,7 @@ export function DataSourcesView({
   return (
     <div className="space-y-4">
       <div className="rounded-[8px] border border-[#ffe58f] bg-[#fffbe6] px-4 py-2.5 text-[12px] text-[#ad6800]">
-        Browser-local mode: auto-sync runs every 30 minutes while this app is open (with catch-up sync when reopened) and stores records per browser. The Cloudflare Pages proxy restricts access to the approved Metabase endpoint and requires Cloudflare Access verification before enabling live production sync.
+        Workflow: <strong>Enter URL</strong> → <strong>Test Connection</strong> → <strong>Save &amp; Sync Now</strong> → automatic sync every 30 minutes while this app is open (with catch-up sync when reopened). Existing bookings, audits, and history stay preserved if a sync fails.
       </div>
 
       {activeError && (
@@ -371,9 +414,9 @@ export function DataSourcesView({
             </div>
           </div>
           <div className="rounded-[6px] border border-[#f0f0f0] bg-[#fafafa] px-4 py-3">
-            <div className="text-[11px] text-black/[0.45]">Detected / mapped fields</div>
+            <div className="text-[11px] text-black/[0.45]">Total records</div>
             <div className="mt-1 text-[13px] font-semibold text-black/[0.88] tabular-nums">
-              {detectedFields.length} detected · {mappedCount} mapped
+              {totalRecords} stored · {detectedFields.length} detected · {mappedCount} mapped
             </div>
           </div>
           <div className="rounded-[6px] border border-[#f0f0f0] bg-[#fafafa] px-4 py-3">

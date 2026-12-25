@@ -492,6 +492,7 @@ export async function fetchMetabaseText(rawUrl: string): Promise<{
 
   const controllerDirect = new AbortController();
   const directTimer = setTimeout(() => controllerDirect.abort(), 8_000);
+  let directFailureNote = '';
   try {
     const directRes = await fetch(checked.url, {
       method: 'GET',
@@ -514,9 +515,23 @@ export async function fetchMetabaseText(rawUrl: string): Promise<{
           };
         }
       }
+      directFailureNote = `Direct browser fetch returned an unexpected content type (${ct || 'unknown'}).`;
+    } else if (directRes.status === 404) {
+      throw new Error(
+        'Metabase returned HTTP 404. This public question link may have been disabled, archived, or regenerated with a new URL.',
+      );
+    } else {
+      directFailureNote = `Direct browser fetch returned HTTP ${directRes.status}.`;
     }
-  } catch {
+  } catch (err: unknown) {
+    if (err instanceof Error && err.message.includes('HTTP 404')) {
+      throw err;
+    }
     // Expected when Metabase blocks cross-origin browser reads (no Access-Control-Allow-Origin).
+    directFailureNote =
+      err instanceof Error && err.name === 'AbortError'
+        ? 'Direct browser fetch timed out.'
+        : 'Direct browser fetch was blocked (likely CORS: Metabase does not send Access-Control-Allow-Origin).';
     // Fall through to the strictly allowlisted Cloudflare Pages Function proxy.
   } finally {
     clearTimeout(directTimer);
@@ -539,6 +554,14 @@ export async function fetchMetabaseText(rawUrl: string): Promise<{
         if (parsed.error) message = parsed.error;
       } catch {
         // Keep generic message
+      }
+      if (proxyRes.status === 404 && !message.includes('disabled')) {
+        throw new Error(
+          'Metabase returned HTTP 404. This public question link may have been disabled, archived, or regenerated with a new URL.',
+        );
+      }
+      if (directFailureNote && (proxyRes.status === 503 || proxyRes.status === 401 || proxyRes.status === 403)) {
+        throw new Error(`${directFailureNote} Fallback proxy: ${message}`);
       }
       throw new Error(message);
     }
@@ -572,6 +595,18 @@ export function isCatchUpSyncDue(config: MetabaseConfig, nowMs = Date.now()): bo
   const lastMs = Date.parse(config.lastSyncAt);
   if (!Number.isFinite(lastMs)) return true;
   return nowMs - lastMs >= config.autoSyncIntervalMs;
+}
+
+export function isScheduledSyncDue(config: MetabaseConfig, nowMs = Date.now()): boolean {
+  if (!config.connected || !config.autoSyncEnabled || config.syncPaused) return false;
+  if (!config.url) return false;
+  if (config.nextScheduledSyncAt) {
+    const nextMs = Date.parse(config.nextScheduledSyncAt);
+    if (Number.isFinite(nextMs)) {
+      return nowMs >= nextMs;
+    }
+  }
+  return isCatchUpSyncDue(config, nowMs);
 }
 
 export function emptySyncSummary(): SyncRunSummary {
